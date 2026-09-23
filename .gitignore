@@ -216,3 +216,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local SO-ARM model copies. Clone TheRobotStudio/SO-ARM100; do not vendor.
+SO-ARM100/
+models/
+*.urdf
+*.stl
+*.dae
