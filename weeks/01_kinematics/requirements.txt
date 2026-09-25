@@ -1,0 +1,6 @@
+mujoco
+numpy
+scipy
+# Rigid-body Pinocchio. PyPI project is `pin` and imports as `pinocchio`.
+# Do not install the PyPI project named `pinocchio` (unrelated nose plugin).
+pin
