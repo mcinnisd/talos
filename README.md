@@ -4,13 +4,13 @@
 
 ## Stack
 
-SO-ARM 101 follower, 6-DOF, LeRobot `so101_follower` / `so101_leader`. Simulation models live in [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) under [`Simulation/SO101`](https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101). Use `so101_new_calib` (joint zero is mid-range). End-effector frame: `gripper_frame_link`.
+SO-ARM 101 follower, 6-DOF, LeRobot `so101_follower` / `so101_leader`. Simulation models live in [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) under [`Simulation/SO101`](https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101). Use `so101_new_calib_camera` (joint zero is mid-range, Hex-Nut wrist camera mounted; this is the arm we build). End-effector frame: `gripper_frame_link`.
 
 Clone that repo beside this one. Do not commit URDFs, meshes, or MJCF copies.
 
 ```bash
 git clone https://github.com/TheRobotStudio/SO-ARM100.git
-export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib.urdf"
+export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf"
 ```
 
 ## Setup

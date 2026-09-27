@@ -2,12 +2,11 @@
 
     python -m sim.view              # Linux / Windows
     mjpython -m sim.view            # macOS (passive viewer needs mjpython)
-    mjpython -m sim.view --camera   # wrist-camera variant
+    mjpython -m sim.view --bare     # upstream arm without the wrist camera
 
-For just looking at the model, the standalone viewer is simpler and uses
-plain python on every OS:
-
-    python -m mujoco.viewer --mjcf="$SO101_DIR/scene.xml"
+The default is the wrist-camera arm we build. The standalone viewer
+(python -m mujoco.viewer --mjcf=...) only knows upstream scene.xml, which is
+the bare arm.
 """
 
 from __future__ import annotations
@@ -23,11 +22,10 @@ from sim import so101
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--camera", action="store_true", help="load the wrist-camera model")
+    parser.add_argument("--bare", action="store_true", help="arm without the wrist camera")
     args = parser.parse_args()
 
-    path = so101.camera_mjcf_path() if args.camera else so101.scene_path()
-    model = mujoco.MjModel.from_xml_path(str(path))
+    model = so101.load_scene(camera=not args.bare)
     data = mujoco.MjData(model)
 
     with mujoco.viewer.launch_passive(model, data) as viewer:

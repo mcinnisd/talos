@@ -36,8 +36,8 @@ Sim ready. Add to your shell:
 
   source $TALOS/.venv/bin/activate
   export SO101_DIR="$SO101_DIR"
-  export SO101_URDF="\$SO101_DIR/so101_new_calib.urdf"
+  export SO101_URDF="\$SO101_DIR/so101_new_calib_camera.urdf"
 
-Open the viewer:  python -m mujoco.viewer --mjcf="\$SO101_DIR/scene.xml"
-(Plain python here, macOS too. mjpython is only for: mjpython -m sim.view)
+Open the viewer (wrist-camera arm):  mjpython -m sim.view   (macOS)
+                                     python -m sim.view     (Linux / Windows)
 EOF

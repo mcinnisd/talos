@@ -29,8 +29,8 @@ That clones [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM1
 Viewer:
 
 ```bash
-python -m mujoco.viewer --mjcf="$SO101_DIR/scene.xml"   # plain python on every OS, macOS included
-mjpython -m sim.view    # macOS: passive viewer your own code can drive (python -m sim.view elsewhere)
+mjpython -m sim.view          # macOS: wrist-camera arm in the lit scene (python -m sim.view elsewhere)
+mjpython -m sim.view --bare   # upstream arm without the camera
 ```
 
 ## 2. Testing
@@ -50,8 +50,8 @@ Test in layers. Each layer catches a different kind of mistake.
 - **Frame mismatch.** URDF `gripper_frame_link` equals the MJCF `gripperframe` site rotated +90° about its y axis. The positions match. Don't mix the two orientations. The constant is `R_SITE_TO_FRAME` in `tests/test_so101_models.py`.
 - **Actuators are position servos.** The MJCF uses `<position>` actuators (like the real STS3215). OSIC, null-space and CBF torque controllers need torque in: use a local MJCF copy with `<motor>` actuators, or write `qfrc_applied`. The real STS3215 has no true torque mode either, so plan now how torque controllers will map to hardware.
 - **Torque limit.** The sim clamps actuator force at ±3.35 N·m. A 7.4 V STS3215 stalls around 1.6 N·m (16.5 kg·cm). A 12 V one stalls around 2.9 N·m (30 kg·cm). The sim is optimistic for either motor, so lower `forcerange` to match what you buy.
-- **Wrist camera changes the dynamics.** `so101_new_calib_camera.{xml,urdf}` add the Hex-Nut wrist mount plus a 32×32 UVC camera (35 g). At a typical pose that raises the gravity torque on shoulder_lift by about 20%. Once the camera is on the real arm, use the `_camera` models for dynamics (weeks 02+). The smoke tests run on both variants.
-- **Upstream camera model has no `<camera>` element.** It is only the camera mesh. The virtual MuJoCo camera is your week 01 homework. Put it inside the `wrist_camera` body (camera variant) or the `gripper` body. `test_gripper_camera_if_present` passes once it exists on the gripper chain.
+- **Wrist camera changes the dynamics.** `so101_new_calib_camera.{xml,urdf}` add the Hex-Nut wrist mount plus a 32×32 UVC camera (35 g). At a typical pose that raises the gravity torque on shoulder_lift by about 20%. That's why **the camera arm is the default everywhere** (`sim/so101.py`, `sim.view`, `SO101_URDF`). Gripper kinematics are identical to the bare arm, so FK and Jacobian answers don't change. The smoke tests run on both variants.
+- **Upstream camera model has no `<camera>` element.** It is only the camera mesh. The virtual MuJoCo camera is your week 01 homework. Add it to your local `so101_new_calib_camera.xml`, inside the `wrist_camera` body or the `gripper` body. `sim.view` picks up the edit. `test_gripper_camera_if_present` passes once it exists on the gripper chain.
 - **Gripper units.** LeRobot sends 0–100 (closed → open). The models use a revolute joint in radians.
 
 ## 3. Hardware (SO-ARM 101)

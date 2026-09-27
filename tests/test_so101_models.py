@@ -85,8 +85,8 @@ def test_position_hold_is_stable(models):
 def test_camera_mount_pose_agrees():
     """URDF wrist_camera_link and MJCF wrist_camera body are the same pose."""
     try:
-        mj = mujoco.MjModel.from_xml_path(str(so101.camera_mjcf_path()))
-        pm = pin.buildModelFromUrdf(str(so101.camera_urdf_path()))
+        mj = so101.load_scene(camera=True)
+        pm = pin.buildModelFromUrdf(str(so101.urdf_path(camera=True)))
     except (FileNotFoundError, ValueError) as exc:
         pytest.skip(str(exc))
     md, pd = mujoco.MjData(mj), pm.createData()
@@ -113,3 +113,9 @@ def test_gripper_camera_if_present(scene_model):
         chain.append(mj.body(body).name)
         body = mj.body_parentid[body]
     assert "gripper" in chain, f"gripper_cam is attached to {chain[0]}, not the gripper"
+
+
+def test_camera_scene_has_lights_and_floor(models):
+    mj, _ = models
+    assert mj.nlight >= 1
+    assert mj.geom("floor").id >= 0
