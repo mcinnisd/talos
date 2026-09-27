@@ -1,1 +1,1 @@
-# Week 07 — Travel Study (Oct 23–Nov 8 PT, study only)
+# Week 07 — Travel Study (Oct 23–Nov 8 PT, study only, due Sun Nov 8 PT)

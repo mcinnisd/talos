@@ -12,6 +12,8 @@ Add the camera on a local copy of the SO-101 MJCF. Do not commit the XML or mesh
 
 `pos` and `xyaxes` are in the frame of the body you put it in. Seed them from the `wrist_camera` body (or the `gripperframe` site), then aim the optical axis out of the gripper until the view matches the wrist. `mode="fixed"` keeps the camera locked to that body.
 
+A MuJoCo camera looks along its own **−z** axis with +y up (OpenGL). OpenCV pinhole math assumes +z forward, +y down, so the camera-to-gripper transform needs a π rotation about camera x. Intrinsics come from `fovy` (degrees): f_y = (H/2) / tan(fovy/2).
+
 4. From the talos root, run `mjpython -m sim.view` (macOS) or `python -m sim.view`. It loads your edited file inside the lit scene. Select `gripper_cam` in the Rendering panel. `pytest -q` then passes `test_gripper_camera_if_present`.
 5. Upstream `so101_new_calib_camera.xml` only has the wrist-camera mesh and mount. It does not define a MuJoCo `<camera>`. The homework is the virtual camera element.
 

@@ -1,1 +1,1 @@
-# Week 10 — Hardware Bring-Up (due Mon Nov 30 PT)
+# Week 10 — Hardware Bring-Up (due Sun Nov 29 PT)

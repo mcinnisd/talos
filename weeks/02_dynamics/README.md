@@ -1,1 +1,1 @@
-# Week 02 — Dynamics & Gravity (due Mon Oct 5 PT)
+# Week 02 — Dynamics & Gravity (due Sun Oct 4 PT)

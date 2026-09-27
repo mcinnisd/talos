@@ -1,1 +1,1 @@
-# Week 05 — CBF QP (due Thu Oct 22 PT)
+# Week 05 — CBF QP (code Oct 19–22, due Sun Nov 8 PT)

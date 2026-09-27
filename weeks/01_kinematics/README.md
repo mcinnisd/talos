@@ -1,12 +1,12 @@
 # Week 01 — Kinematics & Frames
 
-Due Mon Sep 28, 2026 PT.
+Due Sun Sep 27, 2026 PT.
 
 ## What to submit
 
 Engineering evidence in this folder:
 
-- A run of `fk_check.py` that loads local `so101_new_calib_camera.urdf` (gripper FK is identical to `so101_new_calib.urdf`) through Pinocchio and prints `gripper_frame_link` at the joint configurations you checked.
+- A run of `fk_check.py` that loads local `so101_new_calib_camera.urdf` (gripper FK is identical to `so101_new_calib.urdf`) through Pinocchio and checks `gripper_frame_link` at ≥3 non-trivial joint configurations against your own PoE FK and the MuJoCo `gripperframe` site, and exits non-zero above 1 mm / 0.1°.
 - Proof a virtual MuJoCo `<camera>` sits on the gripper (`mujoco_camera_note.md` is the method). Keep the edited MJCF out of git.
 - A Python 3.11+ venv from `requirements.txt` (`mujoco`, Pinocchio, `numpy`, `scipy`).
 
