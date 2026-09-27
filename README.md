@@ -13,6 +13,15 @@ git clone https://github.com/TheRobotStudio/SO-ARM100.git
 export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib.urdf"
 ```
 
+## Setup
+
+```bash
+bash scripts/setup_sim.sh   # clones SO-ARM100 beside talos, builds .venv (Python 3.12), runs sim smoke tests
+pytest -q                   # MuJoCo vs Pinocchio cross-check, bare arm + wrist-camera arm
+```
+
+Software, testing strategy, model gotchas, printing and parts: [docs/setup.md](docs/setup.md). Parts research brief for Cowork: [docs/cowork_hardware_brief.md](docs/cowork_hardware_brief.md).
+
 ## Weeks
 
 - [Week 01 — Kinematics & Frames](weeks/01_kinematics/) (due Mon Sep 28 PT)
