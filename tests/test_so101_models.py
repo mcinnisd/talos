@@ -22,6 +22,14 @@ def random_configs(pm, n=100, seed=0):
     return rng.uniform(pm.lowerPositionLimit, pm.upperPositionLimit, size=(n, pm.nq))
 
 
+def test_models_are_so101(models):
+    """Guard against loading the SO-100 files that sit beside SO101 upstream."""
+    mj, pm = models
+    meshes = [mj.mesh(i).name for i in range(mj.nmesh)]
+    assert any("so101" in m for m in meshes), meshes
+    assert pm.name.startswith("so101"), pm.name
+
+
 def test_joint_layout_matches(models):
     mj, pm = models
     assert mj.nq == pm.nq == len(so101.ARM_JOINTS)
