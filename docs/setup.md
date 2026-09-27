@@ -29,7 +29,8 @@ That clones [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM1
 Viewer:
 
 ```bash
-python -m mujoco.viewer --mjcf="$SO101_DIR/scene.xml"   # macOS: mjpython -m mujoco.viewer ...
+python -m mujoco.viewer --mjcf="$SO101_DIR/scene.xml"   # plain python on every OS, macOS included
+mjpython -m sim.view    # macOS: passive viewer your own code can drive (python -m sim.view elsewhere)
 ```
 
 ## 2. Testing

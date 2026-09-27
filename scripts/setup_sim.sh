@@ -39,5 +39,5 @@ Sim ready. Add to your shell:
   export SO101_URDF="\$SO101_DIR/so101_new_calib.urdf"
 
 Open the viewer:  python -m mujoco.viewer --mjcf="\$SO101_DIR/scene.xml"
-(macOS: use mjpython instead of python for the viewer.)
+(Plain python here, macOS too. mjpython is only for: mjpython -m sim.view)
 EOF
