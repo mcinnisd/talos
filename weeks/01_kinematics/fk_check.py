@@ -2,10 +2,11 @@
 """Load SO-ARM 101 and print gripper_frame_link.
 
 The URDF is not vendored in talos. Clone TheRobotStudio/SO-ARM100 and point
-SO101_URDF at Simulation/SO101/so101_new_calib.urdf:
+SO101_URDF at Simulation/SO101/so101_new_calib_camera.urdf (the arm we build;
+gripper FK is identical to so101_new_calib.urdf):
 
     git clone https://github.com/TheRobotStudio/SO-ARM100.git
-    export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib.urdf"
+    export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf"
 
 https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101
 """
@@ -23,16 +24,16 @@ def resolve_urdf() -> Path:
     env = os.environ.get("SO101_URDF")
     if env:
         return Path(env).expanduser()
-    return Path("SO-ARM100/Simulation/SO101/so101_new_calib.urdf")
+    return Path("SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf")
 
 
 def main() -> int:
     urdf = resolve_urdf()
     if not urdf.is_file():
         print(
-            "Missing so101_new_calib.urdf.\n"
+            "Missing so101_new_calib_camera.urdf.\n"
             "Clone https://github.com/TheRobotStudio/SO-ARM100 and set SO101_URDF\n"
-            "to Simulation/SO101/so101_new_calib.urdf. Do not copy it into talos.\n"
+            "to Simulation/SO101/so101_new_calib_camera.urdf. Do not copy it into talos.\n"
             f"Looked for: {urdf}",
             file=sys.stderr,
         )

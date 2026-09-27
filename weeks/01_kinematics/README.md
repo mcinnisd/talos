@@ -6,7 +6,7 @@ Due Mon Sep 28, 2026 PT.
 
 Engineering evidence in this folder:
 
-- A run of `fk_check.py` that loads local `so101_new_calib.urdf` through Pinocchio and prints `gripper_frame_link` at the joint configurations you checked.
+- A run of `fk_check.py` that loads local `so101_new_calib_camera.urdf` (gripper FK is identical to `so101_new_calib.urdf`) through Pinocchio and prints `gripper_frame_link` at the joint configurations you checked.
 - Proof a virtual MuJoCo `<camera>` sits on the gripper (`mujoco_camera_note.md` is the method). Keep the edited MJCF out of git.
 - A Python 3.11+ venv from `requirements.txt` (`mujoco`, Pinocchio, `numpy`, `scipy`).
 
@@ -16,7 +16,7 @@ Theory answers, standup, and the grade stay in Notion: [Week 01 — Kinematics &
 
 ```bash
 git clone https://github.com/TheRobotStudio/SO-ARM100.git
-export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib.urdf"
+export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf"
 python fk_check.py
 ```
 

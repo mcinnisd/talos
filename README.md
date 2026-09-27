@@ -4,14 +4,23 @@
 
 ## Stack
 
-SO-ARM 101 follower, 6-DOF, LeRobot `so101_follower` / `so101_leader`. Simulation models live in [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) under [`Simulation/SO101`](https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101). Use `so101_new_calib` (joint zero is mid-range). End-effector frame: `gripper_frame_link`.
+SO-ARM 101 follower, 6-DOF, LeRobot `so101_follower` / `so101_leader`. Simulation models live in [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) under [`Simulation/SO101`](https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101). Use `so101_new_calib_camera` (joint zero is mid-range, Hex-Nut wrist camera mounted; this is the arm we build). End-effector frame: `gripper_frame_link`.
 
 Clone that repo beside this one. Do not commit URDFs, meshes, or MJCF copies.
 
 ```bash
 git clone https://github.com/TheRobotStudio/SO-ARM100.git
-export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib.urdf"
+export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf"
 ```
+
+## Setup
+
+```bash
+bash scripts/setup_sim.sh   # clones SO-ARM100 beside talos, builds .venv (Python 3.12), runs sim smoke tests
+pytest -q                   # MuJoCo vs Pinocchio cross-check, bare arm + wrist-camera arm
+```
+
+Software, testing strategy, model gotchas, printing and parts: [docs/setup.md](docs/setup.md). Parts research brief for Cowork: [docs/cowork_hardware_brief.md](docs/cowork_hardware_brief.md).
 
 ## Weeks
 
