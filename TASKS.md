@@ -77,9 +77,12 @@ Goal: say "pick up the red cube" → Whisper → prompt → fine-tuned π₀.₅
 - [x] DLS IK `sim/ik.py`; scripted expert `sim/expert.py` (privileged cube pose → IK waypoints → min-jerk): 29/30 random layouts
 - [x] Recorder `sim/record.py`: 300 episodes (312 tries), 56 steps @ 10 Hz, 224² scene + wrist images, absolute joint targets; uploaded to Volume `talos-data`
 - [x] Tests `tests/test_tabletop.py` (26 passing total)
-- [ ] Convert to LeRobot on Modal (`cloud/train_modal.py::convert`)
-- [ ] Norm stats; LoRA fine-tune π₀.₅ (`::train`, L40S) — smoke test first to measure step time and cost
-- [ ] Closed-loop eval `sim/eval_policy.py` against `::serve` — success rate by colour, wrong-cube rate
+- [x] Convert to LeRobot on Modal (`cloud/train_modal.py::convert`): 300 episodes, 16,800 frames
+- [x] Norm stats (arm actions are deltas: std 0.09–0.33 rad; gripper absolute)
+- [x] Smoke test: 60 steps, loss 0.112 → 0.086; 4.2 s/step on L40S at batch 32 (GPU-bound; 8 workers didn't help)
+- [ ] Fine-tune v1: 3000 steps, detached on Modal (~3.5 h, ~$7 of the free $30); checkpoints at 1000/2000/2999
+- [x] Eval plumbing checked against the smoke checkpoint: sim ↔ Modal ↔ policy works, ~370 ms per chunk, 0/2 as expected
+- [ ] Closed-loop eval of v1 — success rate by colour, wrong-cube rate
 - [x] Voice: `sim/voice.py` (faster-whisper base.en, local) + `sim/voice_demo.py` (viewer + mic); Whisper checked offline
-- [ ] User: grant microphone permission to the terminal; run `python -m sim.voice` once
+- [x] Mic + Whisper checked live: "Pick up the red cube." -> "pick up the red cube" (2026-09-27)
 - [ ] Later: noise injection in expert demos (recovery data) if eval shows compounding errors; domain randomisation before sim→real
