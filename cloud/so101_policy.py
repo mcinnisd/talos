@@ -28,7 +28,10 @@ from openpi.policies import libero_policy
 from openpi.training import config as _config
 from openpi.training import weight_loaders
 
-REPO_ID = "talos/so101_sim_pick"
+REPO_IDS = {  # LeRobot dataset per recording: v1 = 3 cubes (sim/tabletop.py), v2 = sim/pickworld.py
+    "v1": "talos/so101_sim_pick",
+    "v2": "talos/so101_sim_pick_v2",
+}
 ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
 DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute
 ACTION_HORIZON = 10  # 1 s of motion at 10 Hz per chunk
@@ -80,7 +83,8 @@ class SO101SimDataConfig(_config.DataConfigFactory):
         )
 
 
-def train_config(exp_name: str, steps: int, batch_size: int = 32, root: str = "/data") -> _config.TrainConfig:
+def train_config(exp_name: str, steps: int, batch_size: int = 32, root: str = "/data",
+                 dataset: str = "v1") -> _config.TrainConfig:
     """π₀.₅ base + LoRA adapters (only the adapters train; the 3B base stays frozen)."""
     model = pi0_config.Pi0Config(
         pi05=True,
@@ -93,7 +97,7 @@ def train_config(exp_name: str, steps: int, batch_size: int = 32, root: str = "/
         name="pi05_so101_sim_lora",
         exp_name=exp_name,
         model=model,
-        data=SO101SimDataConfig(repo_id=REPO_ID, base_config=_config.DataConfig(prompt_from_task=True)),
+        data=SO101SimDataConfig(repo_id=REPO_IDS[dataset], base_config=_config.DataConfig(prompt_from_task=True)),
         weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
         freeze_filter=model.get_freeze_filter(),
         ema_decay=None,  # openpi turns EMA off for LoRA

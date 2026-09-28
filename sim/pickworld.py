@@ -47,6 +47,8 @@ SPAWN_ANGLE = (-0.7, 0.7)
 MIN_SPACING = 0.075
 PARK = np.array([3.0, 3.0])  # unused objects rest here, far out of every camera
 HOME = np.array([0.0, -1.57, 1.57, 0.8, 0.0, 0.0])
+FIXED_JAW_MESH = "wrist_roll_follower_so101_v1"
+FINGER_CUT = -0.059  # along the grasp site's x: the fixed finger lies beyond this, the gripper housing behind it
 # Steeper than v1 so the arm's rest pose doesn't hide objects near the base.
 V2_SCENE_CAM_POS = (0.46, 0.0, 0.50)
 V2_SCENE_CAM_LOOKAT = (0.2, 0.0, 0.0)
@@ -106,6 +108,37 @@ class Episode:
     heldout_phrasing: bool
 
 
+def _split_fixed_jaw(spec) -> None:
+    """Collide the fixed jaw as two convex pieces, finger and housing, instead of one hull.
+
+    MuJoCo collides a mesh as its convex hull. The gripper body's mesh is the fixed
+    finger plus the housing around the gripper servo, so its hull fills the jaw gap
+    with a wedge sloping ~22 deg from the fingertip up to the housing. Objects met
+    that wedge at their top edge: it knocked them on the way down and pinched them
+    by an edge, so they slipped out on lift. The real finger's inner face slopes
+    ~6 deg. Cutting the mesh at the finger root gives two hulls close to the real part.
+    """
+    m = spec.compile()
+    mesh = m.mesh(FIXED_JAW_MESH).id
+    g = next(i for i in range(m.ngeom) if m.geom_dataid[i] == mesh and m.geom_contype[i])
+    verts = m.mesh_vert[m.mesh_vertadr[mesh]: m.mesh_vertadr[mesh] + m.mesh_vertnum[mesh]]
+    site = m.site("gripperframe").id
+    assert m.site_bodyid[site] == m.geom_bodyid[g]
+    Rg, Rs = np.zeros(9), np.zeros(9)
+    mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
+    mujoco.mju_quat2Mat(Rs, m.site_quat[site])
+    x_site = (verts @ Rg.reshape(3, 3).T + m.geom_pos[g] - m.site_pos[site]) @ Rs.reshape(3, 3)[:, 0]
+
+    body = spec.body("gripper")
+    old = next(x for x in body.geoms if x.meshname == FIXED_JAW_MESH and x.contype)
+    old.contype = old.conaffinity = 0
+    for name, part in (("fixed_finger", verts[x_site > FINGER_CUT]), ("gripper_housing", verts[x_site <= FINGER_CUT])):
+        spec.add_mesh(name=name, uservert=part.ravel().tolist())
+        body.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_MESH, meshname=name, pos=m.geom_pos[g],
+                      quat=m.geom_quat[g], group=3, contype=1, conaffinity=1, condim=old.condim,
+                      friction=old.friction, solref=old.solref, solimp=old.solimp)
+
+
 def _describe(obj: Obj, rng, with_shape: bool) -> str:
     if with_shape:
         return f"{obj.color} {rng.choice(NOUNS[obj.shape])}"
@@ -137,11 +170,11 @@ class PickWorld:
         spec.option.noslip_iterations = NOSLIP_ITERATIONS
         spec.worldbody.add_camera(name=SCENE_CAM, pos=V2_SCENE_CAM_POS,
                                   xyaxes=_lookat_xyaxes(V2_SCENE_CAM_POS, V2_SCENE_CAM_LOOKAT), fovy=55)
-        # Wood-coloured table in place of the blue checkerboard floor.
-        spec.add_texture(name="wood", type=mujoco.mjtTexture.mjTEXTURE_2D, builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT,
-                         rgb1=[0.58, 0.42, 0.26], rgb2=[0.58, 0.42, 0.26], mark=mujoco.mjtMark.mjMARK_RANDOM,
-                         markrgb=[0.50, 0.35, 0.21], random=0.15, width=512, height=512)
-        wood = spec.add_material(name="wood", texrepeat=[4, 4], reflectance=0.05)
+        # Wood-coloured table in place of the blue checkerboard floor: two close wood tones in large squares,
+        # so the wrist camera still sees edges. Speckled wood grain made every frame ~4x larger to store.
+        spec.add_texture(name="wood", type=mujoco.mjtTexture.mjTEXTURE_2D, builtin=mujoco.mjtBuiltin.mjBUILTIN_CHECKER,
+                         rgb1=[0.58, 0.42, 0.26], rgb2=[0.53, 0.38, 0.23], width=512, height=512)
+        wood = spec.add_material(name="wood", texrepeat=[8, 8], reflectance=0.05)
         wood.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = "wood"
         spec.geom("floor").material = "wood"
         for color, rgba in COLORS.items():
@@ -153,6 +186,7 @@ class PickWorld:
                 size = [0.0125, 0.0125, 0] if shape == "cylinder" else [0.0125] * 3
                 body.add_geom(name=name, type=gtype, size=size, rgba=rgba, mass=0.02, friction=[1.5, 0.01, 0.001],
                               condim=4, solref=CUBE_SOLREF, solimp=[*CUBE_SOLIMP, 0.5, 2])
+        _split_fixed_jaw(spec)
         return spec
 
     # ----- per-episode randomisation -----

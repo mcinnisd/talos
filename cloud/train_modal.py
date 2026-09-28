@@ -7,6 +7,11 @@
     modal run --detach cloud/train_modal.py::train --exp-name v1 --steps 5000
     modal run cloud/train_modal.py::serve --exp-name v1 --minutes 20
 
+v2 data (sim/record.py --v2) takes --dataset v2 on every step, e.g.
+    modal run cloud/train_modal.py::convert --raw raw/sim_pick_v2 --dataset v2
+    modal run --detach cloud/train_modal.py::train --exp-name v2 --dataset v2 --steps 4000
+    modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2
+
 Everything persists in the `talos-data` Volume: raw/, lerobot/ (dataset),
 assets/ (norm stats), checkpoints/. Checkpoints for the base model come from
 the shared `openpi-cache` Volume. Self-contained on purpose: Modal scripts that
@@ -42,8 +47,8 @@ data_vol = modal.Volume.from_name("talos-data", create_if_missing=True)
 VOLUMES = {CACHE: cache, DATA: data_vol}
 
 
-@app.function(volumes=VOLUMES, timeout=60 * 60, cpu=4)
-def convert(raw: str = "raw/sim_pick") -> str:
+@app.function(volumes=VOLUMES, timeout=60 * 60 * 3, cpu=8)  # v2: 56k frames
+def convert(raw: str = "raw/sim_pick", dataset: str = "v1") -> str:
     import pathlib
     import shutil
 
@@ -54,10 +59,11 @@ def convert(raw: str = "raw/sim_pick") -> str:
     files = sorted(pathlib.Path(DATA, raw).glob("episode_*.npz"))
     first = np.load(files[0])
     h, w, _ = first["image"].shape[1:]
-    out = HF_LEROBOT_HOME / P.REPO_ID
+    repo_id = P.REPO_IDS[dataset]
+    out = HF_LEROBOT_HOME / repo_id
     shutil.rmtree(out, ignore_errors=True)
     ds = LeRobotDataset.create(
-        repo_id=P.REPO_ID,
+        repo_id=repo_id,
         robot_type="so101_sim",
         fps=10,
         features={
@@ -91,8 +97,8 @@ def convert(raw: str = "raw/sim_pick") -> str:
     return f"{len(files)} episodes, {frames} frames -> {out}"
 
 
-@app.function(volumes=VOLUMES, timeout=60 * 60, cpu=8, memory=16384)
-def norm_stats(exp_name: str = "v1") -> dict:
+@app.function(volumes=VOLUMES, timeout=60 * 60 * 3, cpu=8, memory=16384)
+def norm_stats(exp_name: str = "v1", dataset: str = "v1") -> dict:
     """Same as openpi's scripts/compute_norm_stats.py, for our in-code config."""
     import numpy as np
     import so101_policy as P
@@ -100,7 +106,7 @@ def norm_stats(exp_name: str = "v1") -> dict:
     from openpi.shared import normalize
     from openpi.training import data_loader as _dl
 
-    config = P.train_config(exp_name, steps=1)
+    config = P.train_config(exp_name, steps=1, dataset=dataset)
     data_config = config.data.create(config.assets_dirs, config.model)
     dataset = _dl.TransformedDataset(
         _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model),
@@ -122,7 +128,7 @@ def norm_stats(exp_name: str = "v1") -> dict:
 
 @app.function(gpu="L40S", cpu=8, memory=32768, volumes=VOLUMES, timeout=60 * 60 * 12)
 def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwrite: bool = False, resume: bool = False,
-          num_workers: int = 8):
+          num_workers: int = 8, dataset: str = "v1"):
     import dataclasses
     import importlib.util
     import threading
@@ -130,7 +136,7 @@ def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwri
     import so101_policy as P
 
     config = dataclasses.replace(
-        P.train_config(exp_name, steps=steps, batch_size=batch_size),
+        P.train_config(exp_name, steps=steps, batch_size=batch_size, dataset=dataset),
         overwrite=overwrite,
         resume=resume,
         num_workers=num_workers,  # PNG decoding for 64 images/step is the bottleneck with fewer
@@ -155,8 +161,11 @@ def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwri
 
 
 @app.function(gpu="L4", volumes=VOLUMES, timeout=60 * 60 * 2)
-def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20) -> None:
-    """Serve a fine-tuned checkpoint over openpi's websocket protocol through a Modal tunnel."""
+def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20, dataset: str = "v1") -> None:
+    """Serve a fine-tuned checkpoint over openpi's websocket protocol through a Modal tunnel.
+
+    `dataset` must be the one the checkpoint trained on: it picks the norm stats.
+    """
     import pathlib
     import threading
     import time
@@ -165,10 +174,12 @@ def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20) -> None:
     from openpi.policies import policy_config
     from openpi.serving import websocket_policy_server
 
-    config = P.train_config(exp_name, steps=1)
+    config = P.train_config(exp_name, steps=1, dataset=dataset)
     run_dir = pathlib.Path(config.checkpoint_dir)
     steps = sorted(int(p.name) for p in run_dir.iterdir() if p.name.isdigit())
     ckpt = run_dir / str(steps[-1] if step < 0 else step)
+    if not (ckpt / "assets" / P.REPO_IDS[dataset]).is_dir():
+        raise ValueError(f"{ckpt} has no norm stats for dataset {dataset!r}; found {list((ckpt / 'assets').rglob('norm_stats.json'))}")
     print(f"serving {ckpt}", flush=True)
     policy = policy_config.create_trained_policy(config, ckpt)
     server = websocket_policy_server.WebsocketPolicyServer(policy, port=8000, metadata={"checkpoint": str(ckpt)})
