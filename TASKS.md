@@ -30,11 +30,27 @@ Settled: arm = SO-ARM 101. Every week due **Sunday PT** (Week 1 → Sun Sep 27).
 - [x] N5: separate sim/hardware rubric tracks added to the Roadmap rubric (2026-09-25)
 - [ ] N3 Weeks database for Grok Bot (not done; suggested)
 
+## Week 01 — Kinematics & Frames (closed 2026-09-27)
+- [x] Rebase onto PR #2 merge; conflicts resolved; fk_check.py restored
+- [x] Eng 2 FK three ways — verified in scratch only (PoE vs pin ~1e-13 mm, MuJoCo vs pin ~0.002 mm); not in fk_check.py
+- [x] Eng 4 gripper_cam in local so101_new_calib_camera.xml (pos 0 0 0.027); pytest 14 passed
+- [x] Theory — live concept review instead of written answers (user's call); status note on the Notion Week 01 page
+- [x] Eng 3 Jacobian — pin LOCAL_WORLD_ALIGNED vs FD of PoE, max err ~4e-10 (scratch only)
+- [x] Assignment page filled as reference notes (labelled Claude-drafted): Q1–Q3, evidence, extra notes, standup
+- Not done by choice: fk_check.py still the skeleton (checks live in scratch, results in Notion)
+
 ## Open / unconfirmed
 - [ ] Todoist: are practicum dues in Todoist? (no Todoist access)
 - [ ] Iolaus escalation mechanism (Ops page only mentions "Iolaus/Metis stack notes")
 - [ ] STS3215 control modes and current-sense resolution (N5): check against the Feetech datasheet
 - [ ] Is the SO-101 already assembled? Is a wrist camera on hand?
-- [ ] fk_check.py actually runs (needs `pin` + SO-ARM100 clone)
-- [ ] URDF vs MJCF gripper-frame orientation (F10)
+- [x] fk_check.py actually runs (needs `pin` + SO-ARM100 clone) — exit 0 with the camera URDF (2026-09-27)
+- [x] URDF vs MJCF gripper-frame orientation (F10) — R_pin⊤·R_mj = Ry(−90°), constant; URDF z / MJCF x out of the jaws (2026-09-27)
 - [ ] User decisions: Weeks 14–15 vs Tanzania; job-search items in W14–15; charter file
+
+## Eye-in-hand camera in sim (started 2026-09-27; prep for W11 visual servoing)
+- [x] `so101.scene_spec()` so scenes can be edited before compiling
+- [x] `sim/camera.py`: gripper_cam intrinsics (fovy), OpenCV-convention pose, project / back-project, RGB/depth/segmentation renders, mocap target
+- [x] Tests: projected target centre vs segmentation centroid; depth back-projection of floor pixels lands on z = 0
+- [x] CI can render headless (osmesa) or tests skip cleanly — workflow edited; unverified until first push
+- [x] Concept check with user: MJ→CV flip, fovy→K, depth / monocular ray (2026-09-27)

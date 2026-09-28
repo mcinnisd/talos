@@ -72,16 +72,12 @@ def scene_path() -> Path:
     return model_dir() / SCENE_NAME
 
 
-def load_scene(camera: bool = True):
-    """MuJoCo model of scene.xml (floor, lights, sky) with the chosen arm.
-
-    camera=False gives upstream scene.xml as is (bare arm). Upstream's camera MJCF has no
-    scene of its own, so loading it directly gives a dark, floorless world.
-    """
+def scene_spec(camera: bool = True):
+    """Uncompiled MjSpec of scene.xml with the chosen arm, for adding bodies before compiling."""
     import mujoco
 
     if not camera:
-        return mujoco.MjModel.from_xml_path(str(scene_path()))
+        return mujoco.MjSpec.from_file(str(scene_path()))
     d = model_dir()
     xml = scene_path().read_text().replace(
         f'file="{MJCF_NAME}"', f'file="{d / CAMERA_MJCF_NAME}"'
@@ -90,4 +86,13 @@ def load_scene(camera: bool = True):
     # Parsed from a string, mesh paths lose the arm's meshdir; point them back.
     for mesh in spec.meshes:
         mesh.file = str(d / spec.meshdir / Path(mesh.file).name)
-    return spec.compile()
+    return spec
+
+
+def load_scene(camera: bool = True):
+    """MuJoCo model of scene.xml (floor, lights, sky) with the chosen arm.
+
+    camera=False gives upstream scene.xml as is (bare arm). Upstream's camera MJCF has no
+    scene of its own, so loading it directly gives a dark, floorless world.
+    """
+    return scene_spec(camera).compile()
