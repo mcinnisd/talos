@@ -54,3 +54,35 @@ Settled: arm = SO-ARM 101. Every week due **Sunday PT** (Week 1 → Sun Sep 27).
 - [x] Tests: projected target centre vs segmentation centroid; depth back-projection of floor pixels lands on z = 0
 - [x] CI can render headless (osmesa) or tests skip cleanly — workflow edited; unverified until first push
 - [x] Concept check with user: MJ→CV flip, fovy→K, depth / monocular ray (2026-09-27)
+
+## π₀ / openpi compute (started 2026-09-27)
+- [x] Great Lakes ruled out (U-M account/VPN no longer works; ARC terms are academic-only)
+- [x] Plan: Modal Starter ($30/mo free) for setup + example inference; RunPod A40 48 GB for LoRA fine-tune and the policy server
+- [x] Modal account created; `modal` CLI in .venv
+- [x] `modal setup` — workspace mcinnisdw (2026-09-27)
+- [x] Modal: pi05_libero served on an L4 and queried from the Mac (2026-09-27, `cloud/openpi_modal.py`, `cloud/query_policy.py`)
+  - In: scene + wrist image 224×224×3 uint8, state (8,), prompt. Out: actions (10, 7) — 10-step chunk, 7 dims.
+  - Cold start: checkpoint download 166 s (now cached in Volume `openpi-cache`), load 47 s, first call 40 s (JIT).
+  - Warm: server infer ~200–240 ms; Mac round trip median 439 ms, p90 554 ms (~236 ms network + ~300 KB images per call).
+  - Model internals: 3 camera slots (base, left wrist, right wrist), state/actions padded to 32, π₀ trains on delta actions.
+- [ ] Decide action spec for SO-101 data: gripper units (LeRobot 0–100 vs radians), joint order, cameras (wrist + fixed scene)
+- [ ] Rehearse LoRA fine-tune on a public SO-101 LeRobot dataset (RunPod)
+- [ ] Teleop data collection (needs the arm)
+
+## Voice-driven π₀.₅ pick demo in sim (started 2026-09-27)
+Goal: say "pick up the red cube" → Whisper → prompt → fine-tuned π₀.₅ drives the simulated SO-101.
+- [x] Hardware list: fixed USB scene camera added; leader arm now required (docs/setup.md, Cowork brief)
+- [x] Scene `sim/tabletop.py`: 3 coloured 2.5 cm cubes, `scene_cam`, randomised resets
+- [x] Grasp physics: fixed jaw's convex hull + soft default contacts made the jaws squeeze through cubes; fixed with stiffer cube solref, elliptic cones + noslip, and a gentle close target (GRIPPER_GRASP = 0.1)
+- [x] DLS IK `sim/ik.py`; scripted expert `sim/expert.py` (privileged cube pose → IK waypoints → min-jerk): 29/30 random layouts
+- [x] Recorder `sim/record.py`: 300 episodes (312 tries), 56 steps @ 10 Hz, 224² scene + wrist images, absolute joint targets; uploaded to Volume `talos-data`
+- [x] Tests `tests/test_tabletop.py` (26 passing total)
+- [x] Convert to LeRobot on Modal (`cloud/train_modal.py::convert`): 300 episodes, 16,800 frames
+- [x] Norm stats (arm actions are deltas: std 0.09–0.33 rad; gripper absolute)
+- [x] Smoke test: 60 steps, loss 0.112 → 0.086; 4.2 s/step on L40S at batch 32 (GPU-bound; 8 workers didn't help)
+- [ ] Fine-tune v1: 3000 steps, detached on Modal (~3.5 h, ~$7 of the free $30); checkpoints at 1000/2000/2999
+- [x] Eval plumbing checked against the smoke checkpoint: sim ↔ Modal ↔ policy works, ~370 ms per chunk, 0/2 as expected
+- [ ] Closed-loop eval of v1 — success rate by colour, wrong-cube rate
+- [x] Voice: `sim/voice.py` (faster-whisper base.en, local) + `sim/voice_demo.py` (viewer + mic); Whisper checked offline
+- [x] Mic + Whisper checked live: "Pick up the red cube." -> "pick up the red cube" (2026-09-27)
+- [ ] Later: noise injection in expert demos (recovery data) if eval shows compounding errors; domain randomisation before sim→real

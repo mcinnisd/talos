@@ -4,7 +4,7 @@ Paste this into Cowork.
 
 ---
 
-I'm building one **SO-ARM 101 follower arm** (maybe a leader too) for a controls practicum. Hardware bring-up is **Nov 30, 2026**. I'm away Oct 23 – Nov 8, so parts must be ordered by about **Oct 20**. I'm in the US.
+I'm building one **SO-ARM 101 follower arm plus a leader arm** (the leader records teleop demonstrations) for a controls practicum. Hardware bring-up is **Nov 30, 2026**. I'm away Oct 23 – Nov 8, so parts must be ordered by about **Oct 20**. I'm in the US.
 
 Starting points:
 - BOM and vendor list: https://github.com/TheRobotStudio/SO-ARM100#sourcing-parts and #kits
@@ -17,5 +17,7 @@ Please research and put the results in a comparison table (price incl. shipping,
 3. **Printed parts**: Craftcloud3d quote for the follower from `STL/SO101/Individual/`, PLA+, 20% infill. Also the Seeed "printed enclosure" option and local print-on-demand options.
 4. **Recommendation**: cheapest path and fastest path that land before Nov 1. Flag anything backordered.
 5. **Wrist camera (required)**: a 32×32 mm USB UVC camera module (≥720p/30 fps) for the **Hex-Nut wrist mount**: https://github.com/TheRobotStudio/SO-ARM100/tree/main/Optional/SO101_Wrist_Cam_Hex-Nut_Mount_32x32_UVC_Module. Compare the innomaker module upstream links with alternatives on FOV, cable length and Linux/macOS UVC support. Also: M3×8 screws + M3 hex nuts, and printing the mount STL (40% infill) along with the arm parts.
+
+6. **Scene camera (required)**: a fixed USB UVC webcam, ≥720p/30 fps, fixed focus preferred, ≥70° field of view, plus a clamp or small tripod to mount it rigidly over the workspace. Compare 2–3 options on macOS/Linux UVC support and price.
 
 Don't order anything. Just report back.

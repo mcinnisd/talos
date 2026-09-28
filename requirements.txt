@@ -6,3 +6,6 @@ scipy
 # Do not install the PyPI project named `pinocchio` (unrelated nose plugin).
 pin>=3.0
 pytest
+# Policy client for the openpi websocket server (sim/policy_client.py)
+msgpack
+websockets
