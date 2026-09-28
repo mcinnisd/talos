@@ -38,7 +38,7 @@ def rotation_error(R_target: np.ndarray, R: np.ndarray) -> np.ndarray:
     return w
 
 
-def solve(
+def iterate(
     model,
     data,
     p_target: np.ndarray,
@@ -49,11 +49,11 @@ def solve(
     rot_weight: float = 0.3,
     tol: float = 1e-4,
 ):
-    """Arm joint angles (5,) placing the grasp site at (p_target, R_target).
+    """Yield (q_arm, position error m, rotation error rad) after every DLS iteration.
 
-    Works on a scratch MjData so the caller's state is untouched. Returns
-    (q_arm, position error m, rotation error rad). rot_weight trades metres
-    against radians in the least-squares objective.
+    Works on a scratch MjData so the caller's state is untouched. rot_weight
+    trades metres against radians in the least-squares objective. Stops early
+    once both errors are below tolerance. sim.watch_expert --show-ik animates this.
     """
     scratch = mujoco.MjData(model)
     scratch.qpos[:] = data.qpos
@@ -68,13 +68,20 @@ def solve(
         mujoco.mj_comPos(model, scratch)
         p, R = site_pose(model, scratch)
         e = np.concatenate([p_target - p, rotation_error(R_target, R)])
+        yield scratch.qpos[ARM].copy(), float(np.linalg.norm(e[:3])), float(np.linalg.norm(e[3:]))
         if np.linalg.norm(e[:3]) < tol and np.linalg.norm(e[3:]) < 10 * tol:
-            break
-        mujoco.mj_jacSite(model, scratch, jacp, jacr, sid)
+            return
+        mujoco.mj_jacSite(model, scratch, jacp, jacr, sid)  # J(q): 6x5 over the arm joints
         J = W @ np.vstack([jacp, jacr])[:, ARM]
         dq = J.T @ np.linalg.solve(J @ J.T + damping**2 * np.eye(6), W @ e)
         scratch.qpos[ARM] = np.clip(scratch.qpos[ARM] + dq, lo, hi)
 
-    mujoco.mj_kinematics(model, scratch)
-    p, R = site_pose(model, scratch)
-    return scratch.qpos[ARM].copy(), np.linalg.norm(p_target - p), np.linalg.norm(rotation_error(R_target, R))
+
+def solve(model, data, p_target, R_target, q_init, **kwargs):
+    """Arm joint angles (5,) placing the grasp site at (p_target, R_target).
+
+    Returns (q_arm, position error m, rotation error rad) of the final iterate.
+    """
+    for q, pos_err, rot_err in iterate(model, data, p_target, R_target, q_init, **kwargs):
+        pass
+    return q, pos_err, rot_err
