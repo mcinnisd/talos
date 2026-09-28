@@ -54,3 +54,17 @@ Settled: arm = SO-ARM 101. Every week due **Sunday PT** (Week 1 → Sun Sep 27).
 - [x] Tests: projected target centre vs segmentation centroid; depth back-projection of floor pixels lands on z = 0
 - [x] CI can render headless (osmesa) or tests skip cleanly — workflow edited; unverified until first push
 - [x] Concept check with user: MJ→CV flip, fovy→K, depth / monocular ray (2026-09-27)
+
+## π₀ / openpi compute (started 2026-09-27)
+- [x] Great Lakes ruled out (U-M account/VPN no longer works; ARC terms are academic-only)
+- [x] Plan: Modal Starter ($30/mo free) for setup + example inference; RunPod A40 48 GB for LoRA fine-tune and the policy server
+- [x] Modal account created; `modal` CLI in .venv
+- [x] `modal setup` — workspace mcinnisdw (2026-09-27)
+- [x] Modal: pi05_libero served on an L4 and queried from the Mac (2026-09-27, `cloud/openpi_modal.py`, `cloud/query_policy.py`)
+  - In: scene + wrist image 224×224×3 uint8, state (8,), prompt. Out: actions (10, 7) — 10-step chunk, 7 dims.
+  - Cold start: checkpoint download 166 s (now cached in Volume `openpi-cache`), load 47 s, first call 40 s (JIT).
+  - Warm: server infer ~200–240 ms; Mac round trip median 439 ms, p90 554 ms (~236 ms network + ~300 KB images per call).
+  - Model internals: 3 camera slots (base, left wrist, right wrist), state/actions padded to 32, π₀ trains on delta actions.
+- [ ] Decide action spec for SO-101 data: gripper units (LeRobot 0–100 vs radians), joint order, cameras (wrist + fixed scene)
+- [ ] Rehearse LoRA fine-tune on a public SO-101 LeRobot dataset (RunPod)
+- [ ] Teleop data collection (needs the arm)
