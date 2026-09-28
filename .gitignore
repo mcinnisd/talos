@@ -223,3 +223,6 @@ models/
 *.urdf
 *.stl
 *.dae
+
+# Recorded datasets (large; live in Modal/RunPod volumes, not git)
+data/

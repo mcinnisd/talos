@@ -1,0 +1,178 @@
+"""SO-101 sim pick: convert episodes, fine-tune π₀.₅ (LoRA), and serve it, on Modal.
+
+    source .venv/bin/activate
+    modal volume put talos-data data/sim_pick raw/sim_pick   # upload episodes from sim/record.py
+    modal run cloud/train_modal.py::convert                  # npz -> LeRobot dataset (CPU)
+    modal run cloud/train_modal.py::norm_stats               # state/action mean+std (CPU)
+    modal run --detach cloud/train_modal.py::train --exp-name v1 --steps 5000
+    modal run cloud/train_modal.py::serve --exp-name v1 --minutes 20
+
+Everything persists in the `talos-data` Volume: raw/, lerobot/ (dataset),
+assets/ (norm stats), checkpoints/. Checkpoints for the base model come from
+the shared `openpi-cache` Volume. Self-contained on purpose: Modal scripts that
+import other local packages can end up uploading far more than intended.
+"""
+
+from __future__ import annotations
+
+import modal
+
+OPENPI_REPO = "https://github.com/Physical-Intelligence/openpi.git"
+OPENPI_COMMIT = "215abfb"
+CACHE, DATA = "/cache", "/data"
+
+image = (
+    modal.Image.debian_slim(python_version="3.11")
+    .apt_install("git", "git-lfs", "build-essential", "ffmpeg")
+    .pip_install("uv")
+    .env({"GIT_LFS_SKIP_SMUDGE": "1", "OPENPI_DATA_HOME": CACHE})
+    .run_commands(
+        f"git clone {OPENPI_REPO} /openpi && cd /openpi && git checkout {OPENPI_COMMIT}",
+        "cd /openpi && uv export --frozen --no-dev --no-hashes --no-emit-workspace -o /tmp/req.txt",
+        "uv pip install --system -r /tmp/req.txt",
+        "cd /openpi && uv pip install --system --no-deps -e . -e packages/openpi-client",
+    )
+    .env({"HF_LEROBOT_HOME": f"{DATA}/lerobot", "PYTHONPATH": "/talos"})
+    .add_local_file("cloud/so101_policy.py", "/talos/so101_policy.py")
+)
+
+app = modal.App("talos-so101", image=image)
+cache = modal.Volume.from_name("openpi-cache", create_if_missing=True)
+data_vol = modal.Volume.from_name("talos-data", create_if_missing=True)
+VOLUMES = {CACHE: cache, DATA: data_vol}
+
+
+@app.function(volumes=VOLUMES, timeout=60 * 60, cpu=4)
+def convert(raw: str = "raw/sim_pick") -> str:
+    import pathlib
+    import shutil
+
+    import numpy as np
+    import so101_policy as P
+    from lerobot.common.datasets.lerobot_dataset import HF_LEROBOT_HOME, LeRobotDataset
+
+    files = sorted(pathlib.Path(DATA, raw).glob("episode_*.npz"))
+    first = np.load(files[0])
+    h, w, _ = first["image"].shape[1:]
+    out = HF_LEROBOT_HOME / P.REPO_ID
+    shutil.rmtree(out, ignore_errors=True)
+    ds = LeRobotDataset.create(
+        repo_id=P.REPO_ID,
+        robot_type="so101_sim",
+        fps=10,
+        features={
+            "image": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channel"]},
+            "wrist_image": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channel"]},
+            "state": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["state"]},
+            "actions": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["actions"]},
+        },
+        image_writer_threads=8,
+        image_writer_processes=4,
+    )
+    frames = 0
+    for i, f in enumerate(files):
+        ep = np.load(f)
+        task = str(ep["task"])
+        for t in range(len(ep["state"])):
+            ds.add_frame(
+                {
+                    "image": ep["image"][t],
+                    "wrist_image": ep["wrist_image"][t],
+                    "state": ep["state"][t],
+                    "actions": ep["actions"][t],
+                    "task": task,
+                }
+            )
+            frames += 1
+        ds.save_episode()
+        if (i + 1) % 50 == 0:
+            print(f"{i + 1}/{len(files)} episodes", flush=True)
+    data_vol.commit()
+    return f"{len(files)} episodes, {frames} frames -> {out}"
+
+
+@app.function(volumes=VOLUMES, timeout=60 * 60, cpu=8, memory=16384)
+def norm_stats(exp_name: str = "v1") -> dict:
+    """Same as openpi's scripts/compute_norm_stats.py, for our in-code config."""
+    import numpy as np
+    import so101_policy as P
+    import tqdm
+    from openpi.shared import normalize
+    from openpi.training import data_loader as _dl
+
+    config = P.train_config(exp_name, steps=1)
+    data_config = config.data.create(config.assets_dirs, config.model)
+    dataset = _dl.TransformedDataset(
+        _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model),
+        [*data_config.repack_transforms.inputs, *data_config.data_transforms.inputs, P.RemoveStrings()],
+    )
+    n_batches = len(dataset) // config.batch_size
+    loader = _dl.TorchDataLoader(
+        dataset, local_batch_size=config.batch_size, num_workers=8, shuffle=False, num_batches=n_batches
+    )
+    stats = {k: normalize.RunningStats() for k in ("state", "actions")}
+    for batch in tqdm.tqdm(loader, total=n_batches):
+        for k in stats:
+            stats[k].update(np.asarray(batch[k]))
+    norm = {k: s.get_statistics() for k, s in stats.items()}
+    normalize.save(config.assets_dirs / data_config.repo_id, norm)
+    data_vol.commit()
+    return {k: {"mean": np.round(v.mean, 3).tolist(), "std": np.round(v.std, 3).tolist()} for k, v in norm.items()}
+
+
+@app.function(gpu="L40S", cpu=8, memory=32768, volumes=VOLUMES, timeout=60 * 60 * 12)
+def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwrite: bool = False, resume: bool = False,
+          num_workers: int = 8):
+    import dataclasses
+    import importlib.util
+    import threading
+
+    import so101_policy as P
+
+    config = dataclasses.replace(
+        P.train_config(exp_name, steps=steps, batch_size=batch_size),
+        overwrite=overwrite,
+        resume=resume,
+        num_workers=num_workers,  # PNG decoding for 64 images/step is the bottleneck with fewer
+    )
+    spec = importlib.util.spec_from_file_location("openpi_train", "/openpi/scripts/train.py")
+    train_mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(train_mod)
+
+    # Commit the volume every few minutes so checkpoints survive a crash or timeout.
+    stop = threading.Event()
+
+    def committer():
+        while not stop.wait(300):
+            data_vol.commit()
+
+    threading.Thread(target=committer, daemon=True).start()
+    try:
+        train_mod.main(config)
+    finally:
+        stop.set()
+        data_vol.commit()
+
+
+@app.function(gpu="L4", volumes=VOLUMES, timeout=60 * 60 * 2)
+def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20) -> None:
+    """Serve a fine-tuned checkpoint over openpi's websocket protocol through a Modal tunnel."""
+    import pathlib
+    import threading
+    import time
+
+    import so101_policy as P
+    from openpi.policies import policy_config
+    from openpi.serving import websocket_policy_server
+
+    config = P.train_config(exp_name, steps=1)
+    run_dir = pathlib.Path(config.checkpoint_dir)
+    steps = sorted(int(p.name) for p in run_dir.iterdir() if p.name.isdigit())
+    ckpt = run_dir / str(steps[-1] if step < 0 else step)
+    print(f"serving {ckpt}", flush=True)
+    policy = policy_config.create_trained_policy(config, ckpt)
+    server = websocket_policy_server.WebsocketPolicyServer(policy, port=8000, metadata={"checkpoint": str(ckpt)})
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    with modal.forward(8000) as tunnel:
+        print(f"POLICY_URL wss://{tunnel.url.removeprefix('https://')}", flush=True)
+        time.sleep(60 * minutes)

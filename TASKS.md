@@ -68,3 +68,18 @@ Settled: arm = SO-ARM 101. Every week due **Sunday PT** (Week 1 → Sun Sep 27).
 - [ ] Decide action spec for SO-101 data: gripper units (LeRobot 0–100 vs radians), joint order, cameras (wrist + fixed scene)
 - [ ] Rehearse LoRA fine-tune on a public SO-101 LeRobot dataset (RunPod)
 - [ ] Teleop data collection (needs the arm)
+
+## Voice-driven π₀.₅ pick demo in sim (started 2026-09-27)
+Goal: say "pick up the red cube" → Whisper → prompt → fine-tuned π₀.₅ drives the simulated SO-101.
+- [x] Hardware list: fixed USB scene camera added; leader arm now required (docs/setup.md, Cowork brief)
+- [x] Scene `sim/tabletop.py`: 3 coloured 2.5 cm cubes, `scene_cam`, randomised resets
+- [x] Grasp physics: fixed jaw's convex hull + soft default contacts made the jaws squeeze through cubes; fixed with stiffer cube solref, elliptic cones + noslip, and a gentle close target (GRIPPER_GRASP = 0.1)
+- [x] DLS IK `sim/ik.py`; scripted expert `sim/expert.py` (privileged cube pose → IK waypoints → min-jerk): 29/30 random layouts
+- [x] Recorder `sim/record.py`: 300 episodes (312 tries), 56 steps @ 10 Hz, 224² scene + wrist images, absolute joint targets; uploaded to Volume `talos-data`
+- [x] Tests `tests/test_tabletop.py` (26 passing total)
+- [ ] Convert to LeRobot on Modal (`cloud/train_modal.py::convert`)
+- [ ] Norm stats; LoRA fine-tune π₀.₅ (`::train`, L40S) — smoke test first to measure step time and cost
+- [ ] Closed-loop eval `sim/eval_policy.py` against `::serve` — success rate by colour, wrong-cube rate
+- [x] Voice: `sim/voice.py` (faster-whisper base.en, local) + `sim/voice_demo.py` (viewer + mic); Whisper checked offline
+- [ ] User: grant microphone permission to the terminal; run `python -m sim.voice` once
+- [ ] Later: noise injection in expert demos (recovery data) if eval shows compounding errors; domain randomisation before sim→real

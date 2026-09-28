@@ -73,11 +73,16 @@ Authoritative sources are upstream. Read these first:
 - Buy: a 32×32 mm USB (UVC) camera module, 720p/30 fps minimum. Upstream links an innomaker module. Also get 2× M3×8 screws and 2× M3 hex nuts. The 4× M2 screws come with the servos.
 - Install guide: that folder's `README.md`.
 
+**Scene camera (buy this too).** A fixed USB webcam that watches the workspace from above and in front. π₀ takes a scene image plus a wrist image, and the scene view shows where objects are before they're in the wrist camera's view. The sim models it as `scene_cam` in `sim/tabletop.py`.
+
+- Buy: any UVC USB webcam, 720p/30 fps minimum, fixed focus preferred (autofocus hunting hurts learned policies). A wide field of view (≥ 70°) makes it easier to see the whole workspace.
+- Mount it rigidly (clamp or small tripod). Once you record demonstrations, it must not move, because the policy learns that exact viewpoint.
+
 Upstream arm print settings: PLA+, 0.4 mm nozzle @ 0.2 mm layers, 15–20% infill, supports on except slopes steeper than 45°, no supports inside horizontal screw holes.
 
 Decisions to make before ordering:
 
-- **Follower only, or follower + leader?** Leader is only for teleop and demonstration data. Controls weeks need just the follower (~$122 in parts, before printing). Both arms are ~$230.
+- **Follower + leader.** The leader is for teleop and demonstration data, which the π₀ fine-tune on the real arm needs, so get both (~$230 in parts, before printing). Controls weeks alone would need just the follower (~$122).
 - **7.4 V or 12 V follower motors?** 12 V has about twice the torque. That helps the week 13 contact task. It needs a 12 V 5 A+ supply instead of 5 V. The leader is always 7.4 V.
 - **Kit vs DIY.** Hardware bring-up is week 10 (due Nov 30). Order by late October for shipping slack, since you travel Oct 23 – Nov 8.
 

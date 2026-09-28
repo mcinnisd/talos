@@ -1,0 +1,108 @@
+"""openpi policy + training config for the simulated SO-101 pick task.
+
+Runs only inside the openpi image (cloud/train_modal.py adds this file to it);
+it imports openpi, which is not installed locally.
+
+Data flow, per training sample:
+    LeRobot frame {image, wrist_image, state (6), actions (10 x 6), prompt}
+    -> repack to LIBERO's key names
+    -> LiberoInputs: scene image -> base camera slot, wrist image -> left-wrist slot,
+       right-wrist slot blank and masked
+    -> DeltaActions: arm joints become targets relative to the current state,
+       gripper stays absolute (mask = 5 True, 1 False)
+    -> normalise with norm stats, tokenize the prompt, pad state/actions to 32
+At inference the output side runs in reverse: un-normalise, AbsoluteActions
+(add the state back), then keep the first 6 action dims.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import pathlib
+
+import numpy as np
+from openpi import transforms as _transforms
+from openpi.models import model as _model
+from openpi.models import pi0_config
+from openpi.policies import libero_policy
+from openpi.training import config as _config
+from openpi.training import weight_loaders
+
+REPO_ID = "talos/so101_sim_pick"
+ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
+DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute
+ACTION_HORIZON = 10  # 1 s of motion at 10 Hz per chunk
+
+
+@dataclasses.dataclass(frozen=True)
+class SO101Outputs(_transforms.DataTransformFn):
+    """Keep the robot's 6 action dims out of the model's 32 padded ones."""
+
+    def __call__(self, data: dict) -> dict:
+        return {"actions": np.asarray(data["actions"][..., :ACTION_DIM])}
+
+
+class RemoveStrings(_transforms.DataTransformFn):
+    """Drop string fields (the prompt) before computing norm stats; module-level so it pickles."""
+
+    def __call__(self, x: dict) -> dict:
+        return {k: v for k, v in x.items() if not np.issubdtype(np.asarray(v).dtype, np.str_)}
+
+
+@dataclasses.dataclass(frozen=True)
+class SO101SimDataConfig(_config.DataConfigFactory):
+    def create(self, assets_dirs: pathlib.Path, model_config: _model.BaseModelConfig) -> _config.DataConfig:
+        repack = _transforms.Group(
+            inputs=[
+                _transforms.RepackTransform(
+                    {
+                        "observation/image": "image",
+                        "observation/wrist_image": "wrist_image",
+                        "observation/state": "state",
+                        "actions": "actions",
+                        "prompt": "prompt",
+                    }
+                )
+            ]
+        )
+        data_transforms = _transforms.Group(
+            inputs=[libero_policy.LiberoInputs(model_type=model_config.model_type)],
+            outputs=[SO101Outputs()],
+        ).push(
+            inputs=[_transforms.DeltaActions(DELTA_MASK)],
+            outputs=[_transforms.AbsoluteActions(DELTA_MASK)],
+        )
+        return dataclasses.replace(
+            self.create_base_config(assets_dirs, model_config),
+            repack_transforms=repack,
+            data_transforms=data_transforms,
+            model_transforms=_config.ModelTransformFactory()(model_config),
+        )
+
+
+def train_config(exp_name: str, steps: int, batch_size: int = 32, root: str = "/data") -> _config.TrainConfig:
+    """π₀.₅ base + LoRA adapters (only the adapters train; the 3B base stays frozen)."""
+    model = pi0_config.Pi0Config(
+        pi05=True,
+        paligemma_variant="gemma_2b_lora",
+        action_expert_variant="gemma_300m_lora",
+        action_horizon=ACTION_HORIZON,
+        discrete_state_input=False,  # as openpi's pi05_libero: state goes in as numbers, not prompt tokens
+    )
+    return _config.TrainConfig(
+        name="pi05_so101_sim_lora",
+        exp_name=exp_name,
+        model=model,
+        data=SO101SimDataConfig(repo_id=REPO_ID, base_config=_config.DataConfig(prompt_from_task=True)),
+        weight_loader=weight_loaders.CheckpointWeightLoader("gs://openpi-assets/checkpoints/pi05_base/params"),
+        freeze_filter=model.get_freeze_filter(),
+        ema_decay=None,  # openpi turns EMA off for LoRA
+        num_train_steps=steps,
+        batch_size=batch_size,
+        save_interval=1000,
+        keep_period=None,
+        log_interval=50,
+        assets_base_dir=f"{root}/assets",
+        checkpoint_base_dir=f"{root}/checkpoints",
+        wandb_enabled=False,
+    )
