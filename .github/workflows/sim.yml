@@ -12,5 +12,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install software OpenGL for offscreen camera renders
+        run: sudo apt-get update && sudo apt-get install -y libosmesa6
       - name: Set up sim and run smoke tests
+        env:
+          MUJOCO_GL: osmesa
+          PYOPENGL_PLATFORM: osmesa
         run: PYTHON=python bash scripts/setup_sim.sh
