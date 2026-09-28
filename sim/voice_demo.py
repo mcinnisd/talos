@@ -41,6 +41,12 @@ def main() -> None:
     substeps = int(round(1 / (FPS * model.opt.timestep)))
     T.reset(model, data, rng)
 
+    print("warming up the policy (first call compiles on the server, ~40 s)...", flush=True)
+    t0 = time.perf_counter()
+    client.infer(observe(model, data, renderer, "pick up the red cube")[0])
+    print(f"ready ({time.perf_counter() - t0:.0f} s)")
+    voice._whisper()  # load Whisper now too, not after the first Enter
+
     with mujoco.viewer.launch_passive(model, data) as viewer:
         viewer.sync()
         while viewer.is_running():

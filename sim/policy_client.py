@@ -39,7 +39,10 @@ _unpackb = functools.partial(msgpack.unpackb, object_hook=_unpack_array)
 class PolicyClient:
     def __init__(self, url: str):
         """url: ws://host:port or wss://... (e.g. the POLICY_URL a Modal serve function prints)."""
-        self._ws = connect(url, compression=None, max_size=None, open_timeout=60)
+        # No keepalive pings: openpi's server runs inference (and its ~40 s first-call JIT
+        # compile) inside its event loop, so it can't answer pings meanwhile and the
+        # connection would be dropped. openpi's own client doesn't ping either.
+        self._ws = connect(url, compression=None, max_size=None, open_timeout=60, ping_interval=None)
         self.metadata = _unpackb(self._ws.recv())
 
     def infer(self, obs: dict) -> dict:
