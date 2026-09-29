@@ -127,3 +127,15 @@ def test_eval_v2_scores_success_and_miss(world):
     r = run_episode_v2(_ExpertPolicy(None, execute=5), world, renderer, ep)
     renderer.close()
     assert not r["success"] and r["failure"] == "miss" and r["steps"] == 90
+
+
+def test_voice_demo_resolves_commands(world):
+    from sim.voice_demo import _left_to_right, _resolve
+
+    scene = world.reset(np.random.default_rng(3))
+    present = scene.objects[0]
+    assert _resolve(world, scene, f"pick up the {present.color} one")[0] is present
+    assert _resolve(world, scene, "grab the thing on the left")[0] is _left_to_right(world, scene.objects)[0]
+    target, reply = _resolve(world, scene, "pick up the orange cube")
+    assert target is None and reply.startswith("I don't see an orange one")
+    assert _resolve(world, scene, "hmm")[0] is None

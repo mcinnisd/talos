@@ -81,8 +81,8 @@ def run_episode(client, model, data, renderer, rng, color=None, prompt=None, max
 
 
 def run_episode_v2(client, world: PickWorld, renderer, ep, max_steps=90, execute=5,
-                   frames_dir: Path | None = None, ensemble: float | None = None) -> dict:
-    """One closed-loop episode on an already reset PickWorld."""
+                   frames_dir: Path | None = None, ensemble: float | None = None, on_step=None) -> dict:
+    """One closed-loop episode on an already reset PickWorld. on_step() runs after every control step."""
     m, d = world.model, world.data
     grip = {g for g in range(m.ngeom) if m.geom_contype[g]
             and m.geom_bodyid[g] in (m.body("gripper").id, m.body("moving_jaw_so101_v1").id)}
@@ -110,6 +110,8 @@ def run_episode_v2(client, world: PickWorld, renderer, ep, max_steps=90, execute
                 touched = touched or any(target.geom in (c.geom1, c.geom2) and (c.geom1 in grip or c.geom2 in grip)
                                          for c in d.contact[: d.ncon])
             step += 1
+            if on_step is not None:
+                on_step()
             zmax = max(zmax, world.object_pose(target)[0][2])
             wrong = wrong or any(world.object_pose(o)[0][2] > o.half_height + 0.04 for o in ep.objects if o is not target)
             lifted_for = lifted_for + 1 if world.lifted(ep) else 0

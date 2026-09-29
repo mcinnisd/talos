@@ -119,8 +119,8 @@ Training cost can go up; inference cost should come down (local or cheap remote 
 
 ## Later: only once the real-arm demo works well (user, 2026-09-28)
 Order: diverse sim fine-tune → try it on the real arm with no real data → fix whatever reality needs → then these.
-- [ ] Spoken feedback: say the parsed command back ("going to pick up the blue cube") with macOS `say` or a local speech engine
-- [ ] "There's no blue cube": π₀.₅ only outputs actions and will grab something anyway, so check the scene image with a vision-language model before sending the command. Eval probe: episodes where the requested colour is absent
+- [x] Spoken feedback in the sim demo (2026-09-28, user asked for it early): `sim.voice_demo --v2` says "Picking up the red cylinder." and then the outcome ("Got the …", "I couldn't get a grip on the …", "Oops, I dropped the …") with macOS `say`
+- [~] "There's no blue cube": the sim demo answers from the simulator's object list ("I don't see a blue one. I see …"), a sim-only shortcut. On the real arm this needs a vision-language model checking the camera before the command goes to π₀.₅. Eval probe still to do: episodes where the requested colour is absent
 - [ ] Expressive gestures (Disney-style): keyframed wave / nod / shrug with anticipation, easing and overshoot; then language-conditioned demos ("wave at me") co-trained with pick data; handshake last (hand tracking, gentle force limits, safety)
 
 ## v2 robust pick run (decided 2026-09-28: all of 1–6; left/right in the robot's frame, +y = left)
@@ -153,6 +153,11 @@ State:
 - Results on the v2 eval set (100 layouts, seed 1000): scripted expert 98, v1 8, v2 step 2000 17, step 3000 57, **step 3999 70**. Checkpoints: Modal Volume `talos-data`, checkpoints/pi05_so101_sim_lora/v2/{1000,2000,3000,3999}.
 - Grasp-fix data ready on Modal: `lerobot/talos/so101_sim_pick_v2g` (1000 episodes, with norm stats). Not trained yet: the user wants to stay under the $30/month Modal credit, and September is at ~$27.
 - Serve + demo: `modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2 --step 3999 --minutes 20`, then `.venv/bin/mjpython -m sim.voice_demo <wss url> [--raw]`.
+
+Demo (v2 policy in the viewer, voice in, spoken replies). ~$0.80/h of L4 while the server runs:
+- Terminal 1: `source .venv/bin/activate && modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2 --step 3999 --minutes 45` → wait for `POLICY_URL wss://…` (~2 min)
+- Terminal 2: `.venv/bin/mjpython -m sim.voice_demo <POLICY_URL> --v2`; first call compiles ~40 s. Enter = speak for 3 s, or type a command; r = new scene, u = retry the same scene, q = quit. Hands-free: add `--auto 10`. Options: `--canonical` (send "pick up the <colour> <shape>"), `--voice Samantha`, `--quiet`.
+- Stop: Ctrl-C terminal 1; if the app lingers, `modal app stop -y <the ap-… ID printed in terminal 1>`.
 
 Next steps, in order:
 1. On/after Oct 1 (credit reset): `modal run --detach cloud/train_modal.py::train --exp-name v2g --dataset v2g --steps 2000 --init-from v2/3999` (~2.3 h, ~$6).
