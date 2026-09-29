@@ -20,6 +20,11 @@ Differences from sim/expert.py (v1):
   recorded action is the clean label. The data then shows how to steer back to
   the plan from states slightly off it, which is what a learned policy needs
   once its own errors push it off the demonstrated path.
+- Near-grasp offsets (offset > 0): joint noise fades out before the jaws close,
+  so it never shows the ~1 cm errors a policy makes right at the grasp. With an
+  offset the executed descent ends off target (sideways and/or high), then a
+  "correct" phase moves it to the grasp pose while the label stays on the grasp
+  pose, and only then do the jaws close.
 
     ex = PickExpert(world, rng, noise=0.03)
     for phase, label, executed in ex.run(episode, fps=10): ...
@@ -34,7 +39,10 @@ from sim import ik
 from sim.expert import GRASP_DEPTH, min_jerk
 from sim.pickworld import Episode, Obj, PickWorld
 
-FIXED_JAW_CLEARANCE = 0.005  # gap between the object and the fixed fingertip on approach
+# Gap between the object and the fixed fingertip on approach. 10 mm costs the expert nothing (96% vs 94% at
+# 5 mm with DART noise) and lets a policy be 10 mm off toward the object before the fingertip lands on it.
+# The v2 recording (data/sim_pick_v2) used 5 mm.
+FIXED_JAW_CLEARANCE = 0.010
 SITE_MIN_HEIGHT = 0.010  # the jaw tips reach ~8 mm below the grasp site; keep them off the table
 TOP_ABOVE_SITE = 0.012  # grasp height: the object's top this far above the site
 FINGERTIP_BELOW_SITE = 0.0065  # the fixed fingertip's reach below the grasp site
@@ -48,6 +56,7 @@ SQUEEZE = 0.15
 OPEN_MARGIN = 0.45  # rad beyond first contact when opening
 GRIP_OPEN_MAX = 1.6
 PHASES = (("reach", 2.0), ("descend", 1.0), ("close", 0.6), ("lift", 1.5), ("hold", 0.5))
+CORRECT_TIME = 0.6  # s, only with offset > 0: from the perturbed descent end to the grasp pose
 NOISY_PHASES = ("reach", "descend", "lift")  # keep the close itself clean; descend tapers to zero
 
 
@@ -68,9 +77,10 @@ def site_target(center: np.ndarray, R: np.ndarray, half_width: float) -> np.ndar
 
 
 class PickExpert:
-    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8):
+    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8, offset: float = 0.0):
         self.w, self.rng = world, rng
         self.noise, self.corr = noise, noise_corr
+        self.offset = offset  # max near-grasp error (m) the executed descent ends with; 0 = none
         m = world.model
         jaw_body = m.body("moving_jaw_so101_v1").id
         self.jaw_geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == jaw_body and m.geom_contype[g]]
@@ -153,6 +163,20 @@ class PickExpert:
             out.append(q)
         return out
 
+    def _draw_offset(self, obj: Obj, R: np.ndarray, p_grasp: np.ndarray) -> np.ndarray:
+        """Where the perturbed descent ends, relative to the grasp pose: up to `offset` sideways, up to `offset` high.
+
+        An error toward the object bigger than the approach gap would put the fixed fingertip on the
+        object, so those also stop high enough to keep the fingertip above its top.
+        """
+        a = self.rng.uniform(-np.pi, np.pi)
+        off = self.rng.uniform(0, self.offset) * np.array([np.cos(a), np.sin(a), 0.0])
+        off[2] = self.rng.uniform(0, self.offset)
+        if off @ R[:, 2] > FIXED_JAW_CLEARANCE - 0.001:
+            top = self.w.object_pose(obj)[0][2] + obj.half_height
+            off[2] = max(off[2], top + 0.003 + FINGERTIP_BELOW_SITE - p_grasp[2])
+        return off
+
     def run(self, ep: Episode, fps: float):
         """Yield (phase, label (6,), executed (6,)) per control step. The caller steps physics."""
         R, q_grasp, approach, first, pinch = self._grasp(ep.target, self.w.data.qpos[:5].copy())
@@ -161,13 +185,17 @@ class PickExpert:
         label = self.w.data.ctrl[:6].copy()
         n = np.zeros(5)
         sigma = self.noise
+        phases = list(PHASES)
+        if self.offset > 0:
+            phases.insert([ph for ph, _ in phases].index("descend") + 1, ("correct", CORRECT_TIME))
 
-        for phase, duration in PHASES:
+        for phase, duration in phases:
             # Re-plan from the object's current pose at each boundary.
             center = grasp_point(self.w.object_pose(ep.target)[0], ep.target)
             p_grasp = site_target(center, R, _half_for(ep.target, R, self.w))
             start = label.copy()
             steps = max(1, int(round(duration * fps)))
+            arm_exec = None  # executed arm targets before joint noise, where they differ from the labels
             if phase == "reach":
                 q_grasp, *_ = ik.solve(self.w.model, self.w.data, p_grasp, R, q_grasp)
                 _, q_top = self._trace_up(p_grasp, R, q_grasp, approach)
@@ -178,6 +206,14 @@ class PickExpert:
                 p1 = p_grasp if phase == "descend" else p0 + [0, 0, LIFT_HEIGHT]
                 arm = self._line(p0, p1, R, start[:5], steps)
                 grip = grip_open if phase == "descend" else grip_close
+                if phase == "descend" and self.offset > 0:
+                    off = self._draw_offset(ep.target, R, p_grasp)
+                    arm_exec = self._line(p0, p_grasp + off, R, start[:5], steps)
+            elif phase == "correct":  # labels hold the grasp pose; the arm gets there sideways first, then down
+                p_mid = np.r_[p_grasp[:2], p_grasp[2] + off[2]]
+                side = self._line(p_grasp + off, p_mid, R, q_off, steps // 2)
+                arm_exec = side + self._line(p_mid, p_grasp, R, side[-1], steps - steps // 2)
+                arm, grip = [start[:5]] * steps, grip_open
             else:  # close, hold: arm still
                 arm = [start[:5]] * steps
                 grip = grip_close
@@ -191,8 +227,12 @@ class PickExpert:
                 else:
                     n *= self.corr
                 executed = label.copy()
+                if arm_exec is not None:
+                    executed[:5] = arm_exec[k - 1]
                 executed[:5] += n
                 yield phase, label.copy(), executed
+            if phase == "descend" and arm_exec is not None:
+                q_off = arm_exec[-1]
 
 
 def _kin(world: PickWorld, q6: np.ndarray) -> mujoco.MjData:

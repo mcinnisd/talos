@@ -24,8 +24,12 @@ switching chunks often makes consecutive motions inconsistent.
   flow-matching policies like π₀. Directly relevant to our chunk-switching
   result and to the ~0.45 s network round trip.
 
-**Try in talos:** temporal ensembling in `sim/eval_policy.py` is cheap to test
-and needs no retraining.
+**Tried in talos (2026-09-28):** `sim/eval_policy.py --ensemble 0.01` on the v2
+policy (step 3999), first 50 eval layouts: 36/50 vs 35/50 replanning every 5
+steps; 15 of 50 layouts flipped between the two runs either way. No measurable
+gain for 5× the queries at this policy's error level. Real-time chunking
+(consistency with the chunk already executing) is still worth reading for the
+real robot, where the ~0.4 s round trip matters.
 
 ## Recovering from mistakes (covariate shift)
 

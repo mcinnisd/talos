@@ -12,6 +12,9 @@ v2 data (sim/record.py --v2) takes --dataset v2 on every step, e.g.
     modal run --detach cloud/train_modal.py::train --exp-name v2 --dataset v2 --steps 4000
     modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2
 
+Warm start from an earlier fine-tune instead of the π₀.₅ base (--init-from <exp>/<step>):
+    modal run --detach cloud/train_modal.py::train --exp-name v2g --dataset v2g --steps 2000 --init-from v2/3999
+
 Everything persists in the `talos-data` Volume: raw/, lerobot/ (dataset),
 assets/ (norm stats), checkpoints/. Checkpoints for the base model come from
 the shared `openpi-cache` Volume. Self-contained on purpose: Modal scripts that
@@ -128,7 +131,7 @@ def norm_stats(exp_name: str = "v1", dataset: str = "v1") -> dict:
 
 @app.function(gpu="L40S", cpu=8, memory=32768, volumes=VOLUMES, timeout=60 * 60 * 12)
 def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwrite: bool = False, resume: bool = False,
-          num_workers: int = 8, dataset: str = "v1"):
+          num_workers: int = 8, dataset: str = "v1", init_from: str = ""):
     import dataclasses
     import importlib.util
     import threading
@@ -136,7 +139,7 @@ def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwri
     import so101_policy as P
 
     config = dataclasses.replace(
-        P.train_config(exp_name, steps=steps, batch_size=batch_size, dataset=dataset),
+        P.train_config(exp_name, steps=steps, batch_size=batch_size, dataset=dataset, init_from=init_from),
         overwrite=overwrite,
         resume=resume,
         num_workers=num_workers,  # PNG decoding for 64 images/step is the bottleneck with fewer

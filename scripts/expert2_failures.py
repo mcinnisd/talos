@@ -24,6 +24,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--episodes", type=int, default=60)
 parser.add_argument("--seed", type=int, default=42)
 parser.add_argument("--noise", type=float, default=0.0, help="max DART sigma (rad)")
+parser.add_argument("--offset", type=float, default=0.0, help="max near-grasp offset (m), see PickExpert")
 parser.add_argument("--show", type=int, default=10, help="failures to list")
 parser.add_argument("--only", type=str, default="", help="comma-separated episode indices to run")
 args = parser.parse_args()
@@ -43,7 +44,7 @@ for i in range(args.episodes):
     ep = w.reset(np.random.default_rng([args.seed, i]))
     noise_rng = np.random.default_rng([args.seed, i, 1])
     sigma = float(noise_rng.uniform(0, args.noise)) if args.noise > 0 else 0.0
-    ex = PickExpert(w, noise_rng, noise=sigma)
+    ex = PickExpert(w, noise_rng, noise=sigma, offset=args.offset)
     z0 = w.object_pose(ep.target)[0][2]
     zmax, touched = z0, False
     try:

@@ -55,6 +55,24 @@ def test_expert2_lifts_target_with_dart_noise(world):
     assert wins >= 8, f"v2 expert lifted the target in only {wins}/10 episodes"
 
 
+def test_expert2_corrects_near_grasp_offsets(world):
+    from sim.expert2 import PickExpert
+
+    substeps = int(round(1 / (10 * world.model.opt.timestep)))
+    wins = 0
+    for i in range(6):
+        ep = world.reset(np.random.default_rng([6, i]))
+        phases = set()
+        for phase, _, executed in PickExpert(world, np.random.default_rng([6, i, 1]), offset=0.02).run(ep, fps=10):
+            phases.add(phase)
+            world.data.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(world.model, world.data)
+        assert "correct" in phases
+        wins += world.lifted(ep)
+    assert wins >= 5, f"v2 expert with 2 cm offsets lifted the target in only {wins}/6 episodes"
+
+
 def test_record_episode_v2(world):
     from sim import record
 
