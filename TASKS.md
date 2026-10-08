@@ -107,6 +107,19 @@ Goal: say "pick up the red cube" → Whisper → prompt → fine-tuned π₀.₅
 - [ ] 6. Eval: 100 episodes, broken down by prompt type / shape / size / failure type (miss, failed grasp, drop, wrong object)
 - [ ] Record, convert, norm stats, train (keep every 1000 steps), eval v1 vs v2 on the same v2 eval set
 
+## Latency-robust control (started 2026-10-08) — docs/latency_robust_control.md
+Portfolio project for W8–14: remote π₀.₅ brain, local 100 Hz executor + reflex layer; headline plot = success vs latency per mode.
+- [x] `sim/chunk_executor.py`: LatencyModel, SimulatedLink (pipelining, drops, timeout), ChunkExecutor (naive / aligned / blend / ensemble, rate limit, stale hold), request_period, smoothness
+- [x] `sim/eval_policy.py`: async modes + `expert` oracle policy; sync unchanged
+- [x] `tests/test_chunk_executor.py` (14 tests)
+- [x] E1 with the oracle, n=10: one-in-flight starves at 800 ms (3.6 s stale); pipelined + adaptive → 0.28 s. Blend keeps max command step ≤ 0.08 rad vs 0.73 aligned
+- [ ] E1 with v1 policy at 0 / 200 / 439 / 800 ms, all modes, n=30 then 100 (needs `serve`)
+- [ ] E2 drop rate 0 / 10 / 30 %; E3 blend length / ensemble m sweep
+- [ ] Longer action horizon (openpi `action_horizon` > 10) so latency budget holds past ~0.5 s at ≤ 5 req/s
+- [ ] W8: grasp monitor (sim actuator force / command−angle gap / momentum residual) → retry / re-query; E4 disturbances
+- [ ] W9: telemetry sentinel (latency, drops, stale, command steps) → safe stop
+- [ ] W10+: executor on the real follower via LeRobot at 100 Hz; E5
+
 ## HANDOFF (2026-09-28) — start here in a new session
 State:
 - PR #4 (openpi-modal) and PR #5 (sim-pick-place) are open, stacked: merge #4 then #5.
