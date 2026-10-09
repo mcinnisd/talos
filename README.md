@@ -20,7 +20,7 @@ bash scripts/setup_sim.sh   # clones SO-ARM100 beside talos, builds .venv (Pytho
 pytest -q                   # MuJoCo vs Pinocchio cross-check, bare arm + wrist-camera arm
 ```
 
-Software, testing strategy, model gotchas, printing and parts: [docs/setup.md](docs/setup.md). Parts research brief for Cowork: [docs/cowork_hardware_brief.md](docs/cowork_hardware_brief.md).
+Software, testing strategy, model gotchas, printing and parts: [docs/setup.md](docs/setup.md). Parts research brief for Cowork: [docs/cowork_hardware_brief.md](docs/cowork_hardware_brief.md). Portfolio project (latency-robust VLA control): [docs/latency_robust_control.md](docs/latency_robust_control.md).
 
 ## Weeks
 

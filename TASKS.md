@@ -147,6 +147,20 @@ Order: diverse sim fine-tune → try it on the real arm with no real data → fi
   - Training was accidentally stopped at ~step 2300 (my `modal app stop` filter also matched the detached training app) and resumed from the step-2000 checkpoint with `--resume` at 14:05 (app ap-RUafMc49U4LfFgc7qKF6lK), ~4.2 s/step → done ~16:25. Loss 0.0066 at step 2000
   - v1 (step 2999) on the v2 set (100 layouts, seed 1000, --execute 5): 8/100. colour 4/35, colour+shape 4/37, spatial 0/28; held-out phrasings 0/25; failures: miss 62, failed_grasp 29, wrong_object 1 (data/eval/v1_on_v2_seed1000.json)
 
+## Latency-robust control (started 2026-10-08) — docs/latency_robust_control.md
+Portfolio project for W8–14: remote π₀.₅ brain, local 100 Hz executor + reflex layer; headline plot = success vs latency per mode.
+- [x] `sim/chunk_executor.py`: LatencyModel, SimulatedLink (pipelining, drops, timeout), ChunkExecutor (naive / aligned / blend / ensemble, rate limit, stale hold), request_period, smoothness
+- [x] `sim/eval_policy.py`: async modes + `expert` oracle policy; sync unchanged
+- [x] `tests/test_chunk_executor.py` (14 tests)
+- [x] E1 with the oracle, n=10: one-in-flight starves at 800 ms (3.6 s stale); pipelined + adaptive → 0.28 s. Blend keeps max command step ≤ 0.08 rad vs 0.73 aligned
+- [ ] E1 with v1 policy at 0 / 200 / 439 / 800 ms, all modes, n=30 then 100 (needs `serve`)
+- [ ] E2 drop rate 0 / 10 / 30 %; E3 blend length / ensemble m sweep
+- [ ] Longer action horizon (openpi `action_horizon` > 10) so latency budget holds past ~0.5 s at ≤ 5 req/s
+- [ ] W8: grasp monitor (sim actuator force / command−angle gap / momentum residual) → retry / re-query; E4 disturbances
+- [ ] W9: telemetry sentinel (latency, drops, stale, command steps) → safe stop
+- [ ] W10+: executor on the real follower via LeRobot at 100 Hz; E5
+- [ ] Port `run_episode_async` to the v2 world (`PickWorld`) and a v2 policy: it still targets the v1 tabletop + `ExpertOracle` (found in merge, 2026-10-08)
+
 ## HANDOFF (2026-09-28, session 2, end of day) — start here in a new session
 State:
 - PR #7 (branch `v2-expert-fix`): v2 expert fix, v2 recorder/eval, dataset-aware Modal pipeline; follow-up commit adds the grasp-fix data path (near-grasp offsets, 10 mm gap, `--init-from` warm start).

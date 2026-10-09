@@ -19,6 +19,17 @@ so every policy sees the same set, and every 4th episode uses a held-out
 phrasing. Failures are classified as miss (the gripper never touched the
 target), failed_grasp (touched, never rose 2 cm), drop (rose 2 cm, not held
 at the end) or wrong_object (another object was lifted).
+
+That default (`--mode sync`) freezes the sim while the policy thinks, which a
+real arm can't do. The async modes keep the arm moving: replies arrive after a
+simulated round trip (`--latency-ms`, `--latency-p90-ms`, `--drop-prob`) and
+sim/chunk_executor.py merges them at `--control-hz`:
+
+    python -m sim.eval_policy wss://... --mode blend --latency-ms 439 --latency-p90-ms 554
+    python -m sim.eval_policy expert --mode naive --latency-ms 400   # no GPU: scripted
+                                                                     # expert as an oracle policy
+
+See docs/latency_robust_control.md for the experiment plan.
 """
 
 from __future__ import annotations
@@ -35,8 +46,41 @@ import numpy as np
 from sim import expert
 from sim import tabletop as T
 from sim.pickworld import PickWorld
+from sim.chunk_executor import MODES, ChunkExecutor, LatencyModel, SimulatedLink, request_period, smoothness
 from sim.policy_client import PolicyClient
 from sim.record import FPS, IMAGE_SIZE
+
+ACTION_HORIZON = 10
+
+
+class ExpertOracle:
+    """The scripted expert behind the policy interface, for testing execution without a GPU.
+
+    Plans once per episode (detected by sim time going backwards) from privileged
+    cube poses, then answers each request with the next ACTION_HORIZON steps of
+    that plan at the current sim time. A perfect, open-loop "policy": any
+    failure under latency is the executor's fault, not the model's.
+    """
+
+    metadata = {"policy": "scripted expert oracle"}
+
+    def __init__(self, model, data, horizon: int = ACTION_HORIZON):
+        self.model, self.data, self.horizon = model, data, horizon
+        self._traj = None
+        self._t_last = np.inf
+
+    def infer(self, obs: dict) -> dict:
+        if self._traj is None or self.data.time < self._t_last:
+            color = next(c for c in T.COLORS if c in obs["prompt"].lower())
+            wps = expert.plan(self.model, self.data, color)
+            self._traj = np.stack([q for _, q in expert.actions(wps, self.data.ctrl[:6], FPS)])
+        self._t_last = self.data.time
+        i = int(round(self.data.time * FPS))
+        idx = np.clip(np.arange(i, i + self.horizon), 0, len(self._traj) - 1)
+        return {"actions": self._traj[idx]}
+
+    def close(self) -> None:
+        pass
 
 
 def observe(model, data, renderer, prompt: str) -> tuple[dict, np.ndarray, np.ndarray]:
@@ -164,9 +208,62 @@ def main_v2(args) -> None:
     client.close()
 
 
+def run_episode_async(client, model, data, renderer, rng, mode: str, latency: LatencyModel,
+                      color=None, prompt=None, max_steps=90, replan_every=5, control_hz=100,
+                      blend_s=0.2, vmax=None, max_in_flight=1, adaptive=False) -> dict:
+    """Like run_episode, but the arm keeps moving while the policy answers.
+
+    Every control tick (control_hz) the executor produces a command; a new request
+    goes out every `replan_every` policy steps, if fewer than `max_in_flight` are
+    pending. `adaptive` shortens that period to fit the latency budget
+    (chunk_executor.request_period) using the observed p90 delay. Replies
+    arrive after a delay sampled from `latency`.
+    """
+    T.reset(model, data, rng)
+    color = color or str(rng.choice(list(T.COLORS)))
+    prompt = prompt or f"pick up the {color} cube"
+    dt = model.opt.timestep
+    n_sub = max(1, int(round(1 / (control_hz * dt))))
+    dt_ctrl = n_sub * dt
+    ticks_per_step = int(round(1 / (FPS * dt_ctrl)))
+
+    link = SimulatedLink(lambda obs: np.asarray(client.infer(obs)["actions"])[:, :6], latency,
+                         max_in_flight=max_in_flight)
+    horizon_s = ACTION_HORIZON / FPS
+    ex = ChunkExecutor(data.ctrl[:6], 1 / FPS, mode, blend_s=blend_s, vmax=vmax)
+    t_last_req, lifted_for, cmds, qs = -np.inf, 0, [], []
+    for tick in range(max_steps * ticks_per_step):
+        t = data.time
+        reply = link.poll(t)
+        if reply is not None:
+            ex.on_chunk(*reply)
+        period = replan_every / FPS
+        if adaptive:
+            period = request_period(period, horizon_s, link.delay_estimate(), 1 / FPS)
+        if not link.busy and t - t_last_req >= period - 1e-9:
+            obs, _, _ = observe(model, data, renderer, prompt)
+            link.submit(obs, t, ex.cmd)
+            t_last_req = t
+        data.ctrl[:6] = ex.step(t + dt_ctrl, dt_ctrl)
+        for _ in range(n_sub):
+            mujoco.mj_step(model, data)
+        cmds.append(data.ctrl[:6].copy())
+        qs.append(data.qpos[:6].copy())
+        if (tick + 1) % ticks_per_step == 0:
+            lifted_for = lifted_for + 1 if expert.lifted(model, data, color) else 0
+            if lifted_for >= 10:
+                break
+    wrong = [c for c in T.COLORS if c != color and T.cube_pose(model, data, c)[0][2] > 0.05]
+    return {"color": color, "prompt": prompt, "success": lifted_for >= 10, "wrong_cube": wrong,
+            "steps": (tick + 1) // ticks_per_step,
+            "latency_ms": 1000 * float(np.median(link.delays)) if link.delays else float("nan"),
+            "stale_s": ex.stale_time, "dropped": link.dropped, "requests": link.sent,
+            **smoothness(np.array(cmds), np.array(qs), dt_ctrl)}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("url")
+    parser.add_argument("url", help="policy server wss://... or 'expert' for the scripted oracle")
     parser.add_argument("--episodes", type=int, default=30)
     parser.add_argument("--seed", type=int, default=1000, help="held out from recording seeds")
     parser.add_argument("--prompt", default=None, help="fixed prompt; its colour is inferred for scoring")
@@ -175,7 +272,22 @@ def main() -> None:
     parser.add_argument("--v2", action="store_true", help="PickWorld eval set (varied objects and prompts)")
     parser.add_argument("--out", type=Path, default=None, help="v2: write per-episode results as JSON")
     parser.add_argument("--ensemble", type=float, default=None, help="v2: temporal-ensemble decay K (ACT uses 0.01)")
+    parser.add_argument("--mode", choices=("sync", *MODES), default="sync",
+                        help="sync = sim freezes during inference (old behaviour); others run async")
+    parser.add_argument("--latency-ms", type=float, default=439.0, help="median simulated round trip (async)")
+    parser.add_argument("--latency-p90-ms", type=float, default=554.0, help="p90 round trip; 0 = fixed delay")
+    parser.add_argument("--drop-prob", type=float, default=0.0, help="fraction of requests lost (async)")
+    parser.add_argument("--control-hz", type=float, default=100.0)
+    parser.add_argument("--blend-s", type=float, default=0.2, help="crossfade length for --mode blend")
+    parser.add_argument("--vmax", type=float, default=None, help="command rate limit, rad/s per joint")
+    parser.add_argument("--max-in-flight", type=int, default=1, help="pipelined requests (async)")
+    parser.add_argument("--adaptive", action="store_true",
+                        help="shorten the request period to fit the latency budget (async)")
     args = parser.parse_args()
+    if args.mode != "sync" and args.save_frames:
+        parser.error("--save-frames is only supported with --mode sync")
+    if args.v2 and args.mode != "sync":
+        parser.error("--mode other than sync is not ported to --v2 yet")
     if args.v2:
         main_v2(args)
         return
@@ -184,9 +296,11 @@ def main() -> None:
     model = T.load()
     data = mujoco.MjData(model)
     renderer = mujoco.Renderer(model, IMAGE_SIZE, IMAGE_SIZE)
-    client = PolicyClient(args.url)
+    client = ExpertOracle(model, data) if args.url == "expert" else PolicyClient(args.url)
     print("server:", client.metadata)
     rng = np.random.default_rng(args.seed)
+    latency = LatencyModel(args.latency_ms, args.latency_p90_ms or None, args.drop_prob,
+                           np.random.default_rng(args.seed + 1))
 
     results = []
     for i in range(args.episodes):
@@ -194,11 +308,19 @@ def main() -> None:
         if args.save_frames:
             frames = args.save_frames / f"ep{i:03d}"
             frames.mkdir(parents=True, exist_ok=True)
-        r = run_episode(client, model, data, renderer, rng, color=color, prompt=args.prompt,
-                        execute=args.execute, frames_dir=frames)
+        if args.mode == "sync":
+            r = run_episode(client, model, data, renderer, rng, color=color, prompt=args.prompt,
+                            execute=args.execute, frames_dir=frames)
+        else:
+            r = run_episode_async(client, model, data, renderer, rng, args.mode, latency, color=color,
+                                  prompt=args.prompt, replan_every=args.execute, control_hz=args.control_hz,
+                                  blend_s=args.blend_s, vmax=args.vmax, max_in_flight=args.max_in_flight,
+                                  adaptive=args.adaptive)
         results.append(r)
+        extra = "" if args.mode == "sync" else (
+            f" stale={r['stale_s']:.2f}s jump={r['max_step_rad']:.3f} jerk={r['rms_jerk']:.0f}")
         print(f"ep {i:3d} {r['prompt']!r:32} success={r['success']!s:5} wrong={r['wrong_cube']} "
-              f"steps={r['steps']} latency={r['latency_ms']:.0f} ms", flush=True)
+              f"steps={r['steps']} latency={r['latency_ms']:.0f} ms{extra}", flush=True)
 
     ok = sum(r["success"] for r in results)
     print(f"\nsuccess {ok}/{len(results)} = {100 * ok / len(results):.0f}%")
@@ -207,6 +329,12 @@ def main() -> None:
         if rs:
             print(f"  {c:5}: {sum(r['success'] for r in rs)}/{len(rs)}")
     print(f"  wrong cube lifted: {sum(bool(r['wrong_cube']) for r in results)}")
+    if args.mode != "sync":
+        def med(k):
+            return float(np.median([r[k] for r in results]))
+        print(f"  mode {args.mode}: median stale {med('stale_s'):.2f} s, max command step "
+              f"{med('max_step_rad'):.3f} rad, rms jerk {med('rms_jerk'):.0f} rad/s^3, "
+              f"dropped {sum(r['dropped'] for r in results)}, requests/ep {med('requests'):.0f}")
     client.close()
 
 
