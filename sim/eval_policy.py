@@ -2,12 +2,23 @@
 
     python -m sim.eval_policy wss://... --episodes 30
     python -m sim.eval_policy wss://... --prompt "pick up the blue cube" --save-frames out/
+    python -m sim.eval_policy wss://... --v2 --episodes 100 --out results/v1_on_v2.json
 
 Each control tick (10 Hz, as recorded) renders the scene + wrist cameras,
 sends them with the joint state and prompt, and gets back a chunk of
 ACTION_HORIZON joint targets. The first `--execute` of them are played open-loop
 before asking again: executing fewer means more replanning (more reactive,
 more requests); more means smoother but slower to correct.
+
+--ensemble K (v2) queries every step and executes ACT's temporal ensemble
+instead: the weighted mean of every overlapping chunk's prediction for the
+current step, weight exp(-K * i) with i = 0 for the oldest prediction.
+
+--v2 evaluates on sim/pickworld.py scenes: layout i comes from seed (--seed, i),
+so every policy sees the same set, and every 4th episode uses a held-out
+phrasing. Failures are classified as miss (the gripper never touched the
+target), failed_grasp (touched, never rose 2 cm), drop (rose 2 cm, not held
+at the end) or wrong_object (another object was lifted).
 
 That default (`--mode sync`) freezes the sim while the policy thinks, which a
 real arm can't do. The async modes keep the arm moving: replies arrive after a
@@ -24,6 +35,8 @@ See docs/latency_robust_control.md for the experiment plan.
 from __future__ import annotations
 
 import argparse
+import collections
+import json
 import time
 from pathlib import Path
 
@@ -32,6 +45,7 @@ import numpy as np
 
 from sim import expert
 from sim import tabletop as T
+from sim.pickworld import PickWorld
 from sim.chunk_executor import MODES, ChunkExecutor, LatencyModel, SimulatedLink, request_period, smoothness
 from sim.policy_client import PolicyClient
 from sim.record import FPS, IMAGE_SIZE
@@ -110,6 +124,90 @@ def run_episode(client, model, data, renderer, rng, color=None, prompt=None, max
             "steps": step, "latency_ms": 1000 * float(np.median(latencies))}
 
 
+def run_episode_v2(client, world: PickWorld, renderer, ep, max_steps=90, execute=5,
+                   frames_dir: Path | None = None, ensemble: float | None = None, on_step=None) -> dict:
+    """One closed-loop episode on an already reset PickWorld. on_step() runs after every control step."""
+    m, d = world.model, world.data
+    grip = {g for g in range(m.ngeom) if m.geom_contype[g]
+            and m.geom_bodyid[g] in (m.body("gripper").id, m.body("moving_jaw_so101_v1").id)}
+    target, z0 = ep.target, world.object_pose(ep.target)[0][2]
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    step, latencies, lifted_for, touched, zmax, wrong = 0, [], 0, False, z0, False
+    predictions = collections.defaultdict(list)  # step -> actions predicted for it, oldest first
+    while step < max_steps and lifted_for < 10:  # success: held up for 1 s
+        obs, scene, wrist = observe(m, d, renderer, ep.prompt)
+        t0 = time.perf_counter()
+        chunk = np.asarray(client.infer(obs)["actions"])
+        latencies.append(time.perf_counter() - t0)
+        if ensemble is not None:
+            for j, a in enumerate(chunk):
+                predictions[step + j].append(a)
+            preds = np.array(predictions.pop(step))
+            weights = np.exp(-ensemble * np.arange(len(preds)))
+            chunk = [weights @ preds / weights.sum()]
+        for action in chunk[: 1 if ensemble is not None else execute]:
+            if frames_dir is not None:
+                np.save(frames_dir / f"{step:04d}.npy", np.concatenate([scene, wrist], 1))
+            d.ctrl[:6] = action
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+                touched = touched or any(target.geom in (c.geom1, c.geom2) and (c.geom1 in grip or c.geom2 in grip)
+                                         for c in d.contact[: d.ncon])
+            step += 1
+            if on_step is not None:
+                on_step()
+            zmax = max(zmax, world.object_pose(target)[0][2])
+            wrong = wrong or any(world.object_pose(o)[0][2] > o.half_height + 0.04 for o in ep.objects if o is not target)
+            lifted_for = lifted_for + 1 if world.lifted(ep) else 0
+            if lifted_for >= 10:
+                break
+    success = lifted_for >= 10
+    failure = (None if success else "wrong_object" if wrong else "miss" if not touched
+               else "failed_grasp" if zmax - z0 < 0.02 else "drop")
+    width = 2000 * float(target.half[0])  # mm across the jaws
+    return {"prompt": ep.prompt, "category": ep.category, "heldout_phrasing": ep.heldout_phrasing,
+            "target": target.name, "shape": target.shape, "width_mm": round(width, 1),
+            "width_bin": "20-25" if width < 25 else "25-30" if width < 30 else "30-36",
+            "success": success, "failure": failure, "steps": step,
+            "latency_ms": 1000 * float(np.median(latencies))}
+
+
+def summarize_v2(results: list[dict]) -> None:
+    ok = sum(r["success"] for r in results)
+    print(f"\nsuccess {ok}/{len(results)} = {100 * ok / len(results):.0f}%")
+    for key in ("category", "heldout_phrasing", "shape", "width_bin"):
+        groups = collections.defaultdict(list)
+        for r in results:
+            groups[r[key]].append(r["success"])
+        print(f"  by {key}: " + ", ".join(f"{k}: {sum(v)}/{len(v)}" for k, v in sorted(groups.items(), key=str)))
+    print("  failures:", dict(collections.Counter(r["failure"] for r in results if r["failure"])))
+
+
+def main_v2(args) -> None:
+    world = PickWorld()
+    renderer = mujoco.Renderer(world.model, IMAGE_SIZE, IMAGE_SIZE)
+    client = PolicyClient(args.url)
+    print("server:", client.metadata)
+    results = []
+    for i in range(args.episodes):
+        ep = world.reset(np.random.default_rng([args.seed, i]), heldout=i % 4 == 0)
+        frames = None
+        if args.save_frames:
+            frames = args.save_frames / f"ep{i:03d}"
+            frames.mkdir(parents=True, exist_ok=True)
+        r = run_episode_v2(client, world, renderer, ep, execute=args.execute, frames_dir=frames, ensemble=args.ensemble)
+        results.append(r)
+        print(f"ep {i:3d} {r['prompt']!r:44} {r['target']:16} success={r['success']!s:5} "
+              f"{r['failure'] or '':12} steps={r['steps']} latency={r['latency_ms']:.0f} ms", flush=True)
+    summarize_v2(results)
+    if args.out:
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps({"server": str(client.metadata), "seed": args.seed, "execute": args.execute,
+                                        "ensemble": args.ensemble, "results": results}, indent=1))
+        print(f"results -> {args.out}")
+    client.close()
+
+
 def run_episode_async(client, model, data, renderer, rng, mode: str, latency: LatencyModel,
                       color=None, prompt=None, max_steps=90, replan_every=5, control_hz=100,
                       blend_s=0.2, vmax=None, max_in_flight=1, adaptive=False) -> dict:
@@ -171,6 +269,9 @@ def main() -> None:
     parser.add_argument("--prompt", default=None, help="fixed prompt; its colour is inferred for scoring")
     parser.add_argument("--execute", type=int, default=5)
     parser.add_argument("--save-frames", type=Path, default=None)
+    parser.add_argument("--v2", action="store_true", help="PickWorld eval set (varied objects and prompts)")
+    parser.add_argument("--out", type=Path, default=None, help="v2: write per-episode results as JSON")
+    parser.add_argument("--ensemble", type=float, default=None, help="v2: temporal-ensemble decay K (ACT uses 0.01)")
     parser.add_argument("--mode", choices=("sync", *MODES), default="sync",
                         help="sync = sim freezes during inference (old behaviour); others run async")
     parser.add_argument("--latency-ms", type=float, default=439.0, help="median simulated round trip (async)")
@@ -185,6 +286,11 @@ def main() -> None:
     args = parser.parse_args()
     if args.mode != "sync" and args.save_frames:
         parser.error("--save-frames is only supported with --mode sync")
+    if args.v2 and args.mode != "sync":
+        parser.error("--mode other than sync is not ported to --v2 yet")
+    if args.v2:
+        main_v2(args)
+        return
 
     color = next((c for c in T.COLORS if args.prompt and c in args.prompt.lower()), None)
     model = T.load()

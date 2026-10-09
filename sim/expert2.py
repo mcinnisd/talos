@@ -2,16 +2,29 @@
 
 Differences from sim/expert.py (v1):
 - Object-aware grasp: the closing axis comes from the object's graspable
-  directions (4 faces of a box, 8 directions around a cylinder), and the
-  gripper commands come from its width: sweep the jaw angle at the grasp pose
-  to find where the moving jaw first touches the object, open well past that,
-  close ~0.2 rad beyond it (a position servo's squeeze grows with that gap).
+  directions (4 faces of a box, 8 directions around a cylinder), narrowest
+  first, and the gripper commands come from its width. Sweeping the jaw angle
+  at the grasp pose finds where the moving jaw first touches the object (open
+  well past that); sweeping again with the object pushed flush against the
+  fixed finger finds where the jaws pinch it (close SQUEEZE past that). The
+  moving jaw slides the object across that approach gap before it pinches, so
+  closing relative to first contact left no squeeze at all.
+- Straight-down approach and lift along vertical lines, IK at every control
+  step. The wrist_flex limit makes the pose 8 cm above most grasps unreachable
+  with the gripper vertical, so the approach starts at the highest point the arm
+  can reach on that line (4-8 cm; it must clear the object's top). Joint-space
+  interpolation from a compromise pose curved the fingers into the object.
 - Re-plans at every phase boundary from the object's *current* pose, so a
   bumped object doesn't leave the expert chasing a stale plan.
 - DART (Laskey et al., 2017): the arm *executes* label + smooth noise, but the
   recorded action is the clean label. The data then shows how to steer back to
   the plan from states slightly off it, which is what a learned policy needs
   once its own errors push it off the demonstrated path.
+- Near-grasp offsets (offset > 0): joint noise fades out before the jaws close,
+  so it never shows the ~1 cm errors a policy makes right at the grasp. With an
+  offset the executed descent ends off target (sideways and/or high), then a
+  "correct" phase moves it to the grasp pose while the label stays on the grasp
+  pose, and only then do the jaws close.
 
     ex = PickExpert(world, rng, noise=0.03)
     for phase, label, executed in ex.run(episode, fps=10): ...
@@ -26,14 +39,25 @@ from sim import ik
 from sim.expert import GRASP_DEPTH, min_jerk
 from sim.pickworld import Episode, Obj, PickWorld
 
-FIXED_JAW_CLEARANCE = 0.012
-PREGRASP_HEIGHT = 0.08
+# Gap between the object and the fixed fingertip on approach. 10 mm costs the expert nothing (96% vs 94% at
+# 5 mm with DART noise) and lets a policy be 10 mm off toward the object before the fingertip lands on it.
+# The v2 recording (data/sim_pick_v2) used 5 mm.
+FIXED_JAW_CLEARANCE = 0.010
+SITE_MIN_HEIGHT = 0.010  # the jaw tips reach ~8 mm below the grasp site; keep them off the table
+TOP_ABOVE_SITE = 0.012  # grasp height: the object's top this far above the site
+FINGERTIP_BELOW_SITE = 0.0065  # the fixed fingertip's reach below the grasp site
+APPROACH_MAX = 0.08  # straight-down approach starts at most this far above the grasp...
+APPROACH_TOP_CLEARANCE = 0.008  # ...and must start with the fingertips this far above the object's top
+LINE_STEP = 0.005  # IK step when tracing the approach line
 LIFT_HEIGHT = 0.10
-SQUEEZE = 0.2  # rad past first contact
+# Past the pinch angle. The gripper servo saturates at 3.35 N m beyond ~3 mrad of error, so this
+# only has to survive the object shifting in the grip, not set the force.
+SQUEEZE = 0.15
 OPEN_MARGIN = 0.45  # rad beyond first contact when opening
+GRIP_OPEN_MAX = 1.6
 PHASES = (("reach", 2.0), ("descend", 1.0), ("close", 0.6), ("lift", 1.5), ("hold", 0.5))
-NOISY_PHASES = ("reach", "descend", "lift")  # keep the close itself clean
-MAX_TOP_ABOVE_SITE = 0.013  # tall objects: grasp near the top so the palm clears them
+CORRECT_TIME = 0.6  # s, only with offset > 0: from the perturbed descent end to the grasp pose
+NOISY_PHASES = ("reach", "descend", "lift")  # keep the close itself clean; descend tapers to zero
 
 
 def grasp_frame(yaw: float) -> np.ndarray:
@@ -43,9 +67,9 @@ def grasp_frame(yaw: float) -> np.ndarray:
 
 
 def grasp_point(center: np.ndarray, obj: Obj) -> np.ndarray:
-    """Point to grasp: the object's centre, raised for tall objects so their top stays out of the palm."""
-    top = center[2] + obj.half_height
-    return np.array([center[0], center[1], max(center[2], top - MAX_TOP_ABOVE_SITE)])
+    """Point that site_target puts GRASP_DEPTH above the site: pinch near the object's top, tips off the table."""
+    site_z = max(center[2] + obj.half_height - TOP_ABOVE_SITE, SITE_MIN_HEIGHT)
+    return np.array([center[0], center[1], site_z + GRASP_DEPTH])
 
 
 def site_target(center: np.ndarray, R: np.ndarray, half_width: float) -> np.ndarray:
@@ -53,9 +77,10 @@ def site_target(center: np.ndarray, R: np.ndarray, half_width: float) -> np.ndar
 
 
 class PickExpert:
-    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8):
+    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8, offset: float = 0.0):
         self.w, self.rng = world, rng
         self.noise, self.corr = noise, noise_corr
+        self.offset = offset  # max near-grasp error (m) the executed descent ends with; 0 = none
         m = world.model
         jaw_body = m.body("moving_jaw_so101_v1").id
         self.jaw_geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == jaw_body and m.geom_contype[g]]
@@ -67,79 +92,147 @@ class PickExpert:
     def _dist(self, geoms, obj_geom) -> float:
         return min(mujoco.mj_geomDistance(self.w.model, self.scratch, g, obj_geom, 0.3, self._fr) for g in geoms)
 
+    def _first_contact(self, q_arm: np.ndarray, obj: Obj, shift=np.zeros(3), check_fixed: bool = True):
+        """Largest gripper angle at which the moving jaw touches `obj` (moved by `shift`), closing from open.
+
+        None if the fixed jaw or housing is within 2 mm of the object, or if the jaw touches it even fully open.
+        """
+        m, s = self.w.model, self.scratch
+        s.qpos[:] = self.w.data.qpos
+        s.qpos[:5] = q_arm
+        s.qpos[obj.qadr: obj.qadr + 3] += shift
+        s.qpos[5] = GRIP_OPEN_MAX
+        mujoco.mj_kinematics(m, s)
+        if check_fixed and self._dist(self.fixed_geoms, obj.geom) < 0.002:
+            return None
+        if self._dist(self.jaw_geoms, obj.geom) < 0:
+            return None
+        for g in np.linspace(GRIP_OPEN_MAX, -0.17, 90)[1:]:
+            s.qpos[5] = g
+            mujoco.mj_kinematics(m, s)
+            if self._dist(self.jaw_geoms, obj.geom) < 0:
+                return float(g)
+        return None
+
     def _grasp(self, obj: Obj, q_seed: np.ndarray):
-        """Best (R, q_arm, first-contact gripper angle) over the object's graspable directions."""
+        """Grasp over the object's closing directions: narrowest first, then least wrist roll.
+
+        Returns (R, q_arm, approach height, first-contact angle, pinch angle).
+        """
         m = self.w.model
         center, yaw = self.w.object_pose(obj)
+        top = center[2] + obj.half_height
         center = grasp_point(center, obj)
-        best = None
+        candidates = []
         for offset, half_w in obj.closing_half_widths():
             R = grasp_frame(yaw + offset)
-            q, pos_err, rot_err = ik.solve(m, self.w.data, site_target(center, R, half_w), R, q_seed)
+            p = site_target(center, R, half_w)
+            q, pos_err, rot_err = ik.solve(m, self.w.data, p, R, q_seed)
+            if pos_err < 1e-3 and rot_err < 1e-2:
+                candidates.append(((round(half_w * 1000), abs(q[4])), R, p, q))
+        for _, R, p, q in sorted(candidates, key=lambda c: c[0]):
+            h, _ = self._trace_up(p, R, q, APPROACH_MAX)
+            if p[2] + h - FINGERTIP_BELOW_SITE < top + APPROACH_TOP_CLEARANCE:
+                continue
+            first = self._first_contact(q, obj)
+            # Pinch: the moving jaw pushes the object across the approach gap onto the fixed finger.
+            pinch = self._first_contact(q, obj, shift=-FIXED_JAW_CLEARANCE * R[:, 2], check_fixed=False)
+            if first is not None and pinch is not None:
+                return R, q, h, first, pinch
+        raise RuntimeError(f"no feasible grasp for {obj.name}")
+
+    def _trace_up(self, p: np.ndarray, R: np.ndarray, q: np.ndarray, height: float):
+        """Follow the vertical line up from site pose (p, R) at joints q, warm-starting IK.
+
+        Returns (height reached, joints there): `height`, or less where the arm can't keep R.
+        """
+        h = 0.0
+        while h < height - 1e-9:
+            h_next = min(h + LINE_STEP, height)
+            q_next, pos_err, rot_err = ik.solve(self.w.model, self.w.data, p + [0, 0, h_next], R, q, iters=100)
             if pos_err > 1e-3 or rot_err > 1e-2:
-                continue
-            self.scratch.qpos[:] = self.w.data.qpos
-            self.scratch.qpos[:5] = q
-            self.scratch.qpos[5] = 1.5
-            mujoco.mj_kinematics(m, self.scratch)
-            if self._dist(self.fixed_geoms, obj.geom) < 0.002:  # fixed jaw must clear the object
-                continue
-            contact = None
-            for g in np.linspace(1.5, -0.17, 84):
-                self.scratch.qpos[5] = g
-                mujoco.mj_kinematics(m, self.scratch)
-                if self._dist(self.jaw_geoms, obj.geom) < 0:
-                    contact = g
-                    break
-            if contact is None:
-                continue
-            cost = abs(q[4])  # least wrist roll
-            if best is None or cost < best[0]:
-                best = (cost, R, q, contact)
-        if best is None:
-            raise RuntimeError(f"no feasible grasp for {obj.name}")
-        return best[1:]
+                break
+            h, q = h_next, q_next
+        return h, q
+
+    def _line(self, p0: np.ndarray, p1: np.ndarray, R: np.ndarray, q: np.ndarray, steps: int) -> list[np.ndarray]:
+        """Arm targets moving the site along the straight line p0 -> p1 with min-jerk timing."""
+        out = []
+        for k in range(1, steps + 1):
+            q, *_ = ik.solve(self.w.model, self.w.data, p0 + min_jerk(k / steps) * (p1 - p0), R, q, iters=100)
+            out.append(q)
+        return out
+
+    def _draw_offset(self, obj: Obj, R: np.ndarray, p_grasp: np.ndarray) -> np.ndarray:
+        """Where the perturbed descent ends, relative to the grasp pose: up to `offset` sideways, up to `offset` high.
+
+        An error toward the object bigger than the approach gap would put the fixed fingertip on the
+        object, so those also stop high enough to keep the fingertip above its top.
+        """
+        a = self.rng.uniform(-np.pi, np.pi)
+        off = self.rng.uniform(0, self.offset) * np.array([np.cos(a), np.sin(a), 0.0])
+        off[2] = self.rng.uniform(0, self.offset)
+        if off @ R[:, 2] > FIXED_JAW_CLEARANCE - 0.001:
+            top = self.w.object_pose(obj)[0][2] + obj.half_height
+            off[2] = max(off[2], top + 0.003 + FINGERTIP_BELOW_SITE - p_grasp[2])
+        return off
 
     def run(self, ep: Episode, fps: float):
         """Yield (phase, label (6,), executed (6,)) per control step. The caller steps physics."""
-        R, q_grasp, contact = self._grasp(ep.target, self.w.data.qpos[:5].copy())
-        grip_open = min(contact + OPEN_MARGIN, 1.6)
-        grip_close = max(contact - SQUEEZE, -0.17)
+        R, q_grasp, approach, first, pinch = self._grasp(ep.target, self.w.data.qpos[:5].copy())
+        grip_open = min(first + OPEN_MARGIN, GRIP_OPEN_MAX)
+        grip_close = max(pinch - SQUEEZE, -0.17)
         label = self.w.data.ctrl[:6].copy()
         n = np.zeros(5)
         sigma = self.noise
+        phases = list(PHASES)
+        if self.offset > 0:
+            phases.insert([ph for ph, _ in phases].index("descend") + 1, ("correct", CORRECT_TIME))
 
-        for phase, duration in PHASES:
+        for phase, duration in phases:
             # Re-plan from the object's current pose at each boundary.
             center = grasp_point(self.w.object_pose(ep.target)[0], ep.target)
-            half_w = _half_for(ep.target, R, self.w)
-            if phase == "reach":
-                p = site_target(center, R, half_w) + [0, 0, PREGRASP_HEIGHT]
-                goal_arm, *_ = ik.solve(self.w.model, self.w.data, p, R, q_grasp)
-                grip = grip_open
-            elif phase == "descend":
-                goal_arm, *_ = ik.solve(self.w.model, self.w.data, site_target(center, R, half_w), R, q_grasp)
-                grip = grip_open
-            elif phase == "close":
-                goal_arm, grip = label[:5].copy(), grip_close
-            elif phase == "lift":
-                p_now, _ = ik.site_pose(self.w.model, _kin(self.w, label))
-                goal_arm, *_ = ik.solve(self.w.model, self.w.data, p_now + [0, 0, LIFT_HEIGHT], R, label[:5])
-                grip = grip_close
-            else:  # hold
-                goal_arm, grip = label[:5].copy(), grip_close
-
-            start, goal = label.copy(), np.r_[goal_arm, grip]
+            p_grasp = site_target(center, R, _half_for(ep.target, R, self.w))
+            start = label.copy()
             steps = max(1, int(round(duration * fps)))
+            arm_exec = None  # executed arm targets before joint noise, where they differ from the labels
+            if phase == "reach":
+                q_grasp, *_ = ik.solve(self.w.model, self.w.data, p_grasp, R, q_grasp)
+                _, q_top = self._trace_up(p_grasp, R, q_grasp, approach)
+                arm = [start[:5] + min_jerk(k / steps) * (q_top - start[:5]) for k in range(1, steps + 1)]
+                grip = grip_open
+            elif phase in ("descend", "lift"):
+                p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
+                p1 = p_grasp if phase == "descend" else p0 + [0, 0, LIFT_HEIGHT]
+                arm = self._line(p0, p1, R, start[:5], steps)
+                grip = grip_open if phase == "descend" else grip_close
+                if phase == "descend" and self.offset > 0:
+                    off = self._draw_offset(ep.target, R, p_grasp)
+                    arm_exec = self._line(p0, p_grasp + off, R, start[:5], steps)
+            elif phase == "correct":  # labels hold the grasp pose; the arm gets there sideways first, then down
+                p_mid = np.r_[p_grasp[:2], p_grasp[2] + off[2]]
+                side = self._line(p_grasp + off, p_mid, R, q_off, steps // 2)
+                arm_exec = side + self._line(p_mid, p_grasp, R, side[-1], steps - steps // 2)
+                arm, grip = [start[:5]] * steps, grip_open
+            else:  # close, hold: arm still
+                arm = [start[:5]] * steps
+                grip = grip_close
+
             for k in range(1, steps + 1):
-                label = start + min_jerk(k / steps) * (goal - start)
+                label = np.r_[arm[k - 1], start[5] + min_jerk(k / steps) * (grip - start[5])]
                 if sigma > 0 and phase in NOISY_PHASES:
-                    n = self.corr * n + np.sqrt(1 - self.corr**2) * sigma * self.rng.normal(size=5)
+                    # Fade the noise out over the descent so the jaws close where planned.
+                    scale = 1 - k / steps if phase == "descend" else 1.0
+                    n = self.corr * n + np.sqrt(1 - self.corr**2) * scale * sigma * self.rng.normal(size=5)
                 else:
                     n *= self.corr
                 executed = label.copy()
+                if arm_exec is not None:
+                    executed[:5] = arm_exec[k - 1]
                 executed[:5] += n
                 yield phase, label.copy(), executed
+            if phase == "descend" and arm_exec is not None:
+                q_off = arm_exec[-1]
 
 
 def _kin(world: PickWorld, q6: np.ndarray) -> mujoco.MjData:

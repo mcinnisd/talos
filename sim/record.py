@@ -1,6 +1,7 @@
 """Record scripted-expert pick episodes for π₀ fine-tuning.
 
-    python -m sim.record --episodes 300 --out data/sim_pick
+    python -m sim.record --episodes 300 --out data/sim_pick                  # v1: 3 cubes
+    python -m sim.record --v2 --episodes 1000 --workers 4 --out data/sim_pick_v2
 
 One compressed .npz per successful episode, using the keys openpi's LIBERO
 pipeline expects, so cloud/convert_to_lerobot.py can write them straight into a
@@ -16,6 +17,13 @@ version matches the one openpi trains with):
 Actions are absolute targets, like LeRobot's SO-101 leader data; the training
 config converts arm joints to deltas and keeps the gripper absolute.
 Failed expert episodes are dropped.
+
+v2 (--v2) records sim/pickworld.py scenes with the sim/expert2.py expert. Each
+episode draws a DART noise level sigma ~ U(0, --noise): the arm executes the
+expert's label plus noise, and `actions` stores the clean label, so the data
+shows how to get back on the plan. Extra keys: category ("color",
+"color_shape", "spatial"), target (e.g. "red_cylinder"), target_half (geom
+half-sizes, m), noise (sigma, rad).
 """
 
 from __future__ import annotations
@@ -29,6 +37,9 @@ import numpy as np
 
 from sim import expert
 from sim import tabletop as T
+from sim import expert2
+from sim.expert2 import PickExpert
+from sim.pickworld import PickWorld
 
 FPS = 10
 IMAGE_SIZE = 224
@@ -64,14 +75,87 @@ def record_episode(model, data, renderer, rng) -> dict | None:
     return out
 
 
+def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: float = 0.0) -> dict | None:
+    ep = world.reset(rng)
+    sigma = float(rng.uniform(0, noise))
+    m, d = world.model, world.data
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    frames = {"image": [], "wrist_image": [], "state": [], "actions": []}
+    try:
+        for _, label, executed in PickExpert(world, rng, noise=sigma, offset=offset).run(ep, FPS):
+            for key, cam in (("image", T.SCENE_CAM), ("wrist_image", "gripper_cam")):
+                renderer.update_scene(d, camera=cam)
+                frames[key].append(renderer.render().copy())
+            frames["state"].append(d.qpos[:6].astype(np.float32))
+            frames["actions"].append(label.astype(np.float32))
+            d.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+    except RuntimeError:  # no feasible grasp for this layout
+        return None
+    if not world.lifted(ep):
+        return None
+    out = {k: np.stack(v) for k, v in frames.items()}
+    out.update(task=np.array(ep.prompt), category=np.array(ep.category), target=np.array(ep.target.name),
+               target_half=ep.target.half.astype(np.float32), noise=np.float32(sigma))
+    return out
+
+
+def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0,
+              offset: float = 0.0) -> tuple[int, int]:
+    """Record `episodes` successful v2 episodes into `out`. Returns (kept, tried).
+
+    Each try gets its own RNG stream (seed, worker, try), so any episode can be regenerated.
+    """
+    world = PickWorld()
+    renderer = mujoco.Renderer(world.model, IMAGE_SIZE, IMAGE_SIZE)
+    kept = tried = 0
+    while kept < episodes:
+        ep = record_episode_v2(world, renderer, np.random.default_rng([seed, worker, tried]), noise, offset)
+        tried += 1
+        if ep is None:
+            continue
+        np.savez_compressed(out / f"episode_w{worker}_{kept:05d}.npz", **ep)
+        kept += 1
+        if kept % 25 == 0:
+            print(f"worker {worker}: {kept}/{episodes} kept ({tried} tried)", flush=True)
+    renderer.close()
+    return kept, tried
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--episodes", type=int, default=300, help="successful episodes to keep")
     parser.add_argument("--out", type=Path, default=Path("data/sim_pick"))
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--v2", action="store_true", help="PickWorld scenes and the v2 expert with DART noise")
+    parser.add_argument("--noise", type=float, default=0.04, help="v2: max DART sigma (rad), drawn per episode")
+    parser.add_argument("--workers", type=int, default=1, help="v2: parallel recording processes")
+    parser.add_argument("--offset", type=float, default=0.0, help="v2: max near-grasp offset (m), see PickExpert")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.v2:
+        counts = [args.episodes // args.workers + (w < args.episodes % args.workers) for w in range(args.workers)]
+        jobs = [(args.out, n, args.seed, args.noise, w, args.offset) for w, n in enumerate(counts)]
+        if args.workers > 1:
+            import multiprocessing
+
+            with multiprocessing.get_context("spawn").Pool(args.workers) as pool:
+                results = pool.starmap(record_v2, jobs)
+        else:
+            results = [record_v2(*jobs[0])]
+        kept, tried = (sum(r[i] for r in results) for i in (0, 1))
+        meta = {"fps": FPS, "image_size": IMAGE_SIZE, "episodes": kept, "tried": tried, "seed": args.seed,
+                "world": "sim/pickworld.py (v2)", "expert": "sim/expert2.py", "noise_max": args.noise,
+                "offset_max": args.offset, "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
+                "state": "joint angles (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
+                "actions": "clean expert joint-position targets (rad, absolute), same order; executed = actions + "
+                           "DART noise on the arm joints"}
+        (args.out / "meta.json").write_text(json.dumps(meta, indent=2))
+        print(f"done: {kept} episodes from {tried} tries -> {args.out}")
+        return
+
     model = T.load()
     data = mujoco.MjData(model)
     renderer = mujoco.Renderer(model, IMAGE_SIZE, IMAGE_SIZE)

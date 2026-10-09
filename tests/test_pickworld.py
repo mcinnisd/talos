@@ -1,0 +1,141 @@
+"""v2 pick world, expert, and recorder. Run: pytest -q"""
+
+import mujoco
+import numpy as np
+import pytest
+
+from sim import so101
+from sim.pickworld import HELDOUT_TEMPLATES, SPATIAL, PickWorld
+
+
+@pytest.fixture(scope="module")
+def world():
+    try:
+        so101.model_dir()
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
+    return PickWorld()
+
+
+def test_fixed_jaw_collides_as_finger_and_housing(world):
+    m = world.model
+    old = [g for g in range(m.ngeom) if m.geom_dataid[g] == m.mesh("wrist_roll_follower_so101_v1").id]
+    assert all(m.geom_contype[g] == 0 and m.geom_conaffinity[g] == 0 for g in old)
+    for name in ("fixed_finger", "gripper_housing"):
+        g = m.geom(name).id
+        assert m.geom_contype[g] and m.geom_conaffinity[g] and m.geom_bodyid[g] == m.body("gripper").id
+
+
+def test_prompts_name_the_target(world):
+    for seed in range(20):
+        ep = world.reset(np.random.default_rng(seed), heldout=seed % 2 == 1)
+        if ep.category == "spatial":
+            phrase = next(p for p in SPATIAL if p in ep.prompt)
+            xy = np.array([world.object_pose(o)[0][:2] for o in ep.objects])
+            assert ep.objects[SPATIAL[phrase](xy)] is ep.target
+        else:
+            assert ep.target.color in ep.prompt
+        if ep.heldout_phrasing:
+            assert any(ep.prompt.startswith(t.split("{obj}")[0]) for t in HELDOUT_TEMPLATES)
+
+
+def test_expert2_lifts_target_with_dart_noise(world):
+    from sim.expert2 import PickExpert
+
+    substeps = int(round(1 / (10 * world.model.opt.timestep)))
+    wins = 0
+    for i in range(10):
+        ep = world.reset(np.random.default_rng([5, i]))
+        rng = np.random.default_rng([5, i, 1])
+        for _, _, executed in PickExpert(world, rng, noise=0.04).run(ep, fps=10):
+            world.data.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(world.model, world.data)
+        wins += world.lifted(ep)
+    assert wins >= 8, f"v2 expert lifted the target in only {wins}/10 episodes"
+
+
+def test_expert2_corrects_near_grasp_offsets(world):
+    from sim.expert2 import PickExpert
+
+    substeps = int(round(1 / (10 * world.model.opt.timestep)))
+    wins = 0
+    for i in range(6):
+        ep = world.reset(np.random.default_rng([6, i]))
+        phases = set()
+        for phase, _, executed in PickExpert(world, np.random.default_rng([6, i, 1]), offset=0.02).run(ep, fps=10):
+            phases.add(phase)
+            world.data.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(world.model, world.data)
+        assert "correct" in phases
+        wins += world.lifted(ep)
+    assert wins >= 5, f"v2 expert with 2 cm offsets lifted the target in only {wins}/6 episodes"
+
+
+def test_record_episode_v2(world):
+    from sim import record
+
+    try:
+        renderer = mujoco.Renderer(world.model, 64, 64)
+    except Exception as exc:
+        pytest.skip(f"offscreen rendering unavailable: {exc}")
+    ep = None
+    for i in range(3):
+        ep = record.record_episode_v2(world, renderer, np.random.default_rng([2, i]), noise=0.04)
+        if ep is not None:
+            break
+    renderer.close()
+    assert ep is not None
+    n = len(ep["state"])
+    assert ep["image"].shape == ep["wrist_image"].shape == (n, 64, 64, 3)
+    assert ep["state"].shape == ep["actions"].shape == (n, 6)
+    assert str(ep["category"]) in ("color", "color_shape", "spatial")
+    assert str(ep["target"]).split("_")[1] in ("cube", "block", "cylinder")
+    assert 0 <= float(ep["noise"]) <= 0.04
+
+
+class _ExpertPolicy:
+    """Stands in for the policy server: returns the scripted expert's next labels as an action chunk."""
+
+    def __init__(self, labels, execute):
+        self.labels, self.execute, self.last = labels, execute, None
+
+    def infer(self, obs):
+        if self.labels is None:  # never moves: the arm holds its current joint angles
+            return {"actions": np.repeat(obs["observation/state"][None], 10, 0)}
+        chunk = []
+        for _ in range(self.execute):
+            self.last = next(self.labels, (None, self.last))[1]
+            chunk.append(self.last)
+        return {"actions": np.array(chunk + chunk[-1:] * (10 - len(chunk)))}
+
+
+def test_eval_v2_scores_success_and_miss(world):
+    from sim.eval_policy import run_episode_v2
+    from sim.expert2 import PickExpert
+
+    try:
+        renderer = mujoco.Renderer(world.model, 64, 64)
+    except Exception as exc:
+        pytest.skip(f"offscreen rendering unavailable: {exc}")
+    ep = world.reset(np.random.default_rng([1000, 1]))
+    labels = ((phase, label) for phase, label, _ in PickExpert(world, np.random.default_rng(0)).run(ep, fps=10))
+    r = run_episode_v2(_ExpertPolicy(labels, execute=5), world, renderer, ep)
+    assert r["success"] and r["failure"] is None
+    ep = world.reset(np.random.default_rng([1000, 4]))
+    r = run_episode_v2(_ExpertPolicy(None, execute=5), world, renderer, ep)
+    renderer.close()
+    assert not r["success"] and r["failure"] == "miss" and r["steps"] == 90
+
+
+def test_voice_demo_resolves_commands(world):
+    from sim.voice_demo import _left_to_right, _resolve
+
+    scene = world.reset(np.random.default_rng(3))
+    present = scene.objects[0]
+    assert _resolve(world, scene, f"pick up the {present.color} one")[0] is present
+    assert _resolve(world, scene, "grab the thing on the left")[0] is _left_to_right(world, scene.objects)[0]
+    target, reply = _resolve(world, scene, "pick up the orange cube")
+    assert target is None and reply.startswith("I don't see an orange one")
+    assert _resolve(world, scene, "hmm")[0] is None

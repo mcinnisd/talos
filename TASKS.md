@@ -98,14 +98,54 @@ Goal: say "pick up the red cube" → Whisper → prompt → fine-tuned π₀.₅
 - [ ] Grip-force signal in state: gripper actuator force in sim; on hardware STS3215 load/current (unverified — check Feetech register map), or command−position gap at stall
 - [ ] Language probe: eval with prompts outside the training templates ("the cube on the left")
 
+## Grasp fix: warm-started fine-tune on grasp-focused data (decided 2026-09-28; user: stay under $30/month, so train after the Oct 1 credit reset)
+Why: the step-2000 policy targets the right object but misses the grasp by ~1 cm, and the v2 data has no examples of correcting that. The DART noise fades out before the jaws close.
+- [x] Expert: approach gap 5 → 10 mm (expert 94% → 96% with noise, same 200 layouts); near-grasp offsets (`PickExpert(offset=…)`: the executed descent ends up to 2 cm off, sideways and/or high; a "correct" phase moves it to the grasp pose while the label holds the grasp pose; then close). Expert with offset 0.02 + DART 0.04: 95% (0.012: 96%)
+- [x] Record `data/sim_pick_v2g`: `python -m sim.record --v2 --episodes 1000 --workers 4 --seed 1 --noise 0.04 --offset 0.02 --out data/sim_pick_v2g` — 1000 kept of 1063 tries, 62 steps each, 1.5 GB (2026-09-28)
+- [x] Upload, convert (`--dataset v2g`), norm stats — lerobot/talos/so101_sim_pick_v2g: 1000 episodes, 62,000 frames, 580 tasks; norm stats close to v2's (2026-09-28)
+- [ ] After Oct 1: `modal run --detach cloud/train_modal.py::train --exp-name v2g --dataset v2g --steps 2000 --init-from v2/3999` (~$6), then serve with `--exp-name v2g --dataset v2g` and eval on the same 100 layouts (v2 step 3999: 70/100)
+
+## v3 proposals (from the step-2000 diagnosis; needs a new recording + training run, so after the Oct 1 Modal credit reset or with the user's OK to spend)
+- [ ] Scene camera with an oblique / side view so gripper-vs-object height is visible (π₀.₅ has a third, unused image slot); pick a placement the real USB camera can copy
+- [ ] Softer lighting: fill/ambient light so the gripper's shadow doesn't hide the object in the wrist view; keep per-episode light jitter
+- [ ] Narrower range of grasp heights (the wider approach gap is done, see Grasp fix above)
+- [ ] Longer training / more data if the 4000-step eval is still improving over 2000
+
+## After π₀.₅ is done: comparisons and cheaper inference (user, 2026-09-28)
+Training cost can go up; inference cost should come down (local or cheap remote use).
+- [ ] Compare FLUX 3 Action (Black Forest Labs, open weights, FLUX Kommunity License v1.0) against π₀.₅ on the v2 sim eval. It has an SO-101 checkpoint (`black-forest-labs/flux-3-action-so101`, ~200 teleop episodes) and a LeRobot policy class. It's a "world action model": a 7B diffusion transformer that predicts future video latents with the actions, plus a frozen Qwen3-VL-4B text encoder, so it is heavier to serve than π₀.₅ (~3B), not lighter. Check the license terms before any non-personal use
+- [ ] Cheaper inference options to measure: a small VLA (e.g. SmolVLA, ~0.45B, built around SO-100/101 data); distill π₀.₅ into a small student with sim rollouts; ACT / Diffusion Policy trained straight from sim expert data (small, but no language unless added); quantisation; a local GPU
+- [ ] Raspberry Pi 4 (4 GB): not realistic for a VLA. π₀.₅'s weights alone are ~6 GB in bf16, and CPU inference would take far too long. Realistic role: arm controller + camera streamer, with the policy on a GPU machine or cloud. For on-robot inference, look at a Jetson Orin-class board with a small policy
+
+## Later: only once the real-arm demo works well (user, 2026-09-28)
+Order: diverse sim fine-tune → try it on the real arm with no real data → fix whatever reality needs → then these.
+- [x] Spoken feedback in the sim demo (2026-09-28, user asked for it early): `sim.voice_demo --v2` says "Picking up the red cylinder." and then the outcome ("Got the …", "I couldn't get a grip on the …", "Oops, I dropped the …") with macOS `say`
+- [~] "There's no blue cube": the sim demo answers from the simulator's object list ("I don't see a blue one. I see …"), a sim-only shortcut. On the real arm this needs a vision-language model checking the camera before the command goes to π₀.₅. Eval probe still to do: episodes where the requested colour is absent
+- [ ] Expressive gestures (Disney-style): keyframed wave / nod / shrug with anticipation, easing and overshoot; then language-conditioned demos ("wave at me") co-trained with pick data; handshake last (hand tracking, gentle force limits, safety)
+
 ## v2 robust pick run (decided 2026-09-28: all of 1–6; left/right in the robot's frame, +y = left)
-- [~] 1. DART recovery data: noise on executed arm targets, clean labels; expert re-plans each phase from the object's current pose (sim/expert2.py written; success rate too low)
-- [ ] 2. 1000 episodes; wider start poses and placements
+- [x] 1. DART recovery data: noise on executed arm targets, clean labels; expert re-plans each phase from the object's current pose; noise fades out over the descent (2026-09-28)
+- [x] 2. 1000 episodes; wider start poses and placements (2026-09-28: data/sim_pick_v2, 1000 kept of 1081 tries, 1.4 GB; colour 350 / colour+shape 362 / spatial 288; cube 339 / block 359 / cylinder 302; 603 distinct prompts; σ mean 0.019)
 - [x] 3. Language: 16 train + 4 held-out phrasings; colour / colour+shape / spatial prompts (robot frame) in sim/pickworld.py
-- [~] 4. Objects: cubes, rectangular blocks, cylinders; 2.0–3.6 cm grasp width; 5 colours; grip target from object width (world done; expert only 63–73% — see handoff)
+- [x] 4. Objects: cubes, rectangular blocks, cylinders; 2.0–3.6 cm grasp width; 5 colours; grip target from object width (2026-09-28)
+  - Expert v2 on 200 fresh layouts (seed 11): 96% at noise 0, 94% with DART σ ~ U(0, 0.04); cube 62/63, block 68/70, cylinder 59–61/67; every width bin ≥ 93%
+  - Fixes: (a) fixed-jaw collision split into finger + housing hulls (the single hull put a 22° wedge in the jaw gap); (b) close SQUEEZE past the pinch angle (object flush against the fixed finger), not past first contact; (c) narrowest side first; (d) straight-down approach from the highest reachable point (the 8 cm pregrasp was unreachable in 49/60 layouts: wrist_flex limit) with IK per step for descend and lift; (e) pinch 12 mm below the object's top, tips ≥ 10 mm site height; (f) DART noise fades out over the descent (84% → 94% with noise)
 - [x] 5. Visuals: wood-coloured table, per-episode light and scene-camera jitter (sim/pickworld.py; scene cam raised to (0.46, 0, 0.50): 2/600 objects start hidden)
-- [ ] 6. Eval: 100 episodes, broken down by prompt type / shape / size / failure type (miss, failed grasp, drop, wrong object)
-- [ ] Record, convert, norm stats, train (keep every 1000 steps), eval v1 vs v2 on the same v2 eval set
+  - Table texture changed from speckled grain to a two-tone wood checker (2026-09-28): the speckle made frames ~4× larger (5.2 → 1.5 MB per episode)
+- [x] 6. Eval: 100 episodes, broken down by prompt type / shape / size / failure type (miss, failed grasp, drop, wrong object)
+  - `sim/eval_policy.py --v2` written and checked with a scripted-expert stand-in for the server (success / miss / wrong_object scored right); every 4th episode uses a held-out phrasing; `--out` saves JSON; `--ensemble K` = ACT temporal ensembling. Not yet run against a real policy
+- [x] Record, convert, norm stats, train (keep every 1000 steps), eval v1 vs v2 on the same v2 eval set (2026-09-28: v1 8/100, v2 70/100, expert 98/100)
+  - Converted on Modal: lerobot/talos/so101_sim_pick_v2, 1000 episodes, 56,000 frames, 603 tasks (~70 min on 8 CPUs). Norm stats: arm action deltas std 0.11–0.32 rad, gripper −0.10…0.82 (absolute), wrist-roll state ±1.5 rad
+  - Training v2 launched 2026-09-28 11:30 PDT: `train --exp-name v2 --dataset v2 --steps 4000`, ~3.9 s/step on L40S → done ~15:50; checkpoints 1000/2000/3000/3999 kept. Loss 0.096 (step 0) → 0.062 (step 100)
+  - Upper bound: the privileged scripted expert through the same eval code: 98/100 (1 no feasible grasp, 1 drop)
+  - v2 step 2000 on the same set: 17/100. colour 5/35, colour+shape 6/37, spatial 6/28 (v1: 0/28); held-out phrasings 6/25 (v1: 0/25); failures: failed_grasp 65, miss 10, drop 6, wrong_object 2 (data/eval/v2_2000_on_v2_seed1000.json)
+    - Diagnosis (traces of eps 0, 1, 5 against the expert on the same layouts): it reaches the right object but positions ~1 cm off. Too close horizontally, so the fixed fingertip lands on the object's top and the descent stalls 13–15 mm high (eps 0, 5); or it stops descending early (ep 1: site 23 mm vs 10 mm) and pinches only the top few mm
+    - Likely causes: the grasp point shifts with object width and height, which must be judged from pixels; the scene camera looks steeply down from 0.5 m (objects ~8–10 px, arm occludes them, height nearly invisible); one overhead light shadows the object in the wrist view
+  - v2 step 3000: 57/100. colour 21/35, colour+shape 21/37, spatial 15/28; held-out phrasings 17/25 (trained phrasings 40/75); block 20/35, cube 15/30, cylinder 22/35; width 20–25 mm 13/28, 25–30 23/34, 30–36 21/38; failures: failed_grasp 24, miss 12, wrong_object 4, drop 3 (data/eval/v2_3000_on_v2_seed1000.json). More training fixed much of the step-2000 precision problem
+  - v2 step 3999 (final): 70/100. colour 27/35, colour+shape 26/37, spatial 17/28; held-out phrasings 15/25 (trained 55/75); block 25/35, cube 21/30, cylinder 24/35; width 20–25 mm 16/28, 25–30 28/34, 30–36 26/38; failures: failed_grasp 20, wrong_object 4, drop 4, miss 2 (data/eval/v2_3999_on_v2_seed1000.json). Curve: 17 → 57 → 70 at steps 2000 / 3000 / 3999, still rising
+  - Temporal ensembling (`--ensemble 0.01`) on the first 50 layouts: 36/50 vs 35/50 with `--execute 5`. Paired: 28 both, 7 only execute-5, 8 only ensemble, 7 neither, so no measurable gain at 5× the queries. 15 of 50 layouts flip between runs, so single evals carry ~±9 points at n = 100
+  - Training was accidentally stopped at ~step 2300 (my `modal app stop` filter also matched the detached training app) and resumed from the step-2000 checkpoint with `--resume` at 14:05 (app ap-RUafMc49U4LfFgc7qKF6lK), ~4.2 s/step → done ~16:25. Loss 0.0066 at step 2000
+  - v1 (step 2999) on the v2 set (100 layouts, seed 1000, --execute 5): 8/100. colour 4/35, colour+shape 4/37, spatial 0/28; held-out phrasings 0/25; failures: miss 62, failed_grasp 29, wrong_object 1 (data/eval/v1_on_v2_seed1000.json)
 
 ## Latency-robust control (started 2026-10-08) — docs/latency_robust_control.md
 Portfolio project for W8–14: remote π₀.₅ brain, local 100 Hz executor + reflex layer; headline plot = success vs latency per mode.
@@ -119,28 +159,34 @@ Portfolio project for W8–14: remote π₀.₅ brain, local 100 Hz executor + r
 - [ ] W8: grasp monitor (sim actuator force / command−angle gap / momentum residual) → retry / re-query; E4 disturbances
 - [ ] W9: telemetry sentinel (latency, drops, stale, command steps) → safe stop
 - [ ] W10+: executor on the real follower via LeRobot at 100 Hz; E5
+- [ ] Port `run_episode_async` to the v2 world (`PickWorld`) and a v2 policy: it still targets the v1 tabletop + `ExpertOracle` (found in merge, 2026-10-08)
 
-## HANDOFF (2026-09-28) — start here in a new session
+## HANDOFF (2026-09-28, session 2, end of day) — start here in a new session
 State:
-- PR #4 (openpi-modal) and PR #5 (sim-pick-place) are open, stacked: merge #4 then #5.
-- v1 π₀.₅ LoRA policy: Modal Volume `talos-data`, checkpoints/pi05_so101_sim_lora/v1/2999 (steps 1000/2000 were deleted by keep_period=None; now keep_period=1000). ~50–60% success on 30 held-out layouts, near-perfect colour following, no spatial-language understanding.
-- Serve + demo: `modal run cloud/train_modal.py::serve --exp-name v1 --minutes 20`, then `.venv/bin/mjpython -m sim.voice_demo <wss url> [--raw]`. Ctrl-C the serve to stop it; `modal app list` / `modal app stop -y <id>` if a remote app lingers.
-- Branch `v2-robust-pick` holds the unfinished v2 work (this handoff, sim/pickworld.py, sim/expert2.py, docs/papers.md).
+- PR #7 (branch `v2-expert-fix`): v2 expert fix, v2 recorder/eval, dataset-aware Modal pipeline; follow-up commit adds the grasp-fix data path (near-grasp offsets, 10 mm gap, `--init-from` warm start).
+- Results on the v2 eval set (100 layouts, seed 1000): scripted expert 98, v1 8, v2 step 2000 17, step 3000 57, **step 3999 70**. Checkpoints: Modal Volume `talos-data`, checkpoints/pi05_so101_sim_lora/v2/{1000,2000,3000,3999}.
+- Grasp-fix data ready on Modal: `lerobot/talos/so101_sim_pick_v2g` (1000 episodes, with norm stats). Not trained yet: the user wants to stay under the $30/month Modal credit, and September is at ~$27.
+- Serve + demo: `modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2 --step 3999 --minutes 20`, then `.venv/bin/mjpython -m sim.voice_demo <wss url> [--raw]`.
 
-Problem being worked: the v2 expert (sim/expert2.py) lifts the target only 63–73% of the time over 60 episodes (v1 expert: 97%); target ≥ 85–90%.
-- Already fixed: 40% "no feasible grasp", caused by the palm hitting tall objects; now grasps near the top (MAX_TOP_ABOVE_SITE = 0.013).
-- By shape (noise 0): cube 18/24, cylinder 11/19, block 8/17, so blocks are worst. Suspects: (a) `_grasp` picks the least-wrist-roll direction, which may close across a block's LONG side (half-width up to ~1.9× narrow); prefer the narrowest feasible width. (b) Large objects near the 3.6 cm limit: check OPEN_MARGIN / 1.6 rad cap gives enough jaw clearance on approach. (c) Grasping near the top of tall objects may slip (only ~13 mm of contact). (d) Cylinders: 8 closing directions all the same width; check the contact sweep and fixed-jaw clearance for round faces.
-- Diagnostic ready: `.venv/bin/python scripts/expert2_failures.py` classifies each failure as never_touched / touched_not_lifted / dropped / other_moved and prints target shape, size (mm), final gripper angle and max rise.
+Demo (v2 policy in the viewer, voice in, spoken replies). ~$0.80/h of L4 while the server runs:
+- Terminal 1: `source .venv/bin/activate && modal run cloud/train_modal.py::serve --exp-name v2 --dataset v2 --step 3999 --minutes 45` → wait for `POLICY_URL wss://…` (~2 min)
+- Terminal 2: `.venv/bin/mjpython -m sim.voice_demo <POLICY_URL> --v2`; first call compiles ~40 s. Enter = speak for 3 s, or type a command; r = new scene, u = retry the same scene, q = quit. Hands-free: add `--auto 10`. Options: `--canonical` (send "pick up the <colour> <shape>"), `--voice Samantha`, `--quiet`.
+- Stop: Ctrl-C terminal 1; if the app lingers, `modal app stop -y <the ap-… ID printed in terminal 1>`.
 
 Next steps, in order:
-1. Run the failure classifier; fix expert2 until ≥ 85–90% at noise 0 and with DART noise (σ ~ U(0, 0.04) rad). Measure per shape and size.
-2. Add the v2 path to sim/record.py (`--v2`: PickWorld + PickExpert; record the CLEAN label as the action and execute label + noise; extra keys category/target/target_half/noise). The earlier edit attempt did NOT land.
-3. v2 eval in sim/eval_policy.py: PickWorld resets, 100 episodes, about 25% held-out phrasings, breakdown by prompt category / shape / size bin, and failure type (miss / failed grasp / drop / wrong object). Evaluate v1 and v2 on the same set.
-4. Record 1000 v2 episodes (~1 h local, ~2 GB; data/ is gitignored), `modal volume put talos-data data/sim_pick_v2 raw/sim_pick_v2`, convert (the `convert` raw path is a parameter; so101_policy.REPO_ID must change for v2, e.g. talos/so101_sim_pick_v2), norm_stats, train 3000–4000 steps detached (~$8–10; about $11 of the $30/month Modal credit used so far).
-5. Try temporal ensembling of overlapping chunks at eval (docs/papers.md, ACT / real-time chunking).
+1. On/after Oct 1 (credit reset): `modal run --detach cloud/train_modal.py::train --exp-name v2g --dataset v2g --steps 2000 --init-from v2/3999` (~2.3 h, ~$6).
+2. Eval it: serve `--exp-name v2g --dataset v2g`, then `.venv/bin/python -m sim.eval_policy <url> --v2 --episodes 100 --out data/eval/v2g_on_v2_seed1000.json`. Compare with v2 step 3999 (70/100) per failure type; failed_grasp (20) is the one the grasp data targets.
+3. Stop each serve by the exact app ID in its own output ("View run at …/ap-…").
+4. If grasping still limits: v3 proposals below (oblique scene camera, softer lighting). Then sim→real prep.
 
 Gotchas learned:
-- Modal: keep entry scripts self-contained (importing local packages stalled the upload); `modal run` doesn't print a function's return value; killing the local `modal run` may leave the remote app running.
+- Modal: keep entry scripts self-contained (importing local packages stalled the upload); `modal run` doesn't print a function's return value; killing the local `modal run` may leave the remote app running (`modal app list`, `modal app stop -y <id>`). Spend so far: `modal billing report --for "this month" --json`.
+- Stop Modal apps only by the exact ID printed in that run's own output. `modal app list` prints "(detached)" on a separate table row, so a grep filter on "ephemeral" also matched the training app and stopped it. Resume with `train ... --resume` (restores train_state from the last checkpoint).
+- Converting 1000 episodes to LeRobot takes ~70 min on 8 CPUs (writes ~120k PNGs to the Volume); norm stats ~5 min.
 - openpi: keeps only the latest checkpoint unless keep_period is set; the websocket server blocks during the ~40 s first-call compile (client pings disabled; demo warms up first).
-- MuJoCo grasping: soft default contacts let jaws squeeze through light objects (fixed with stiffer solref, elliptic cones + noslip); the fixed jaw's convex hull bulges ~7 mm into the jaw gap; a position-servo gripper's squeeze ∝ (command − actual angle); `mj_kinematics` doesn't update cameras (use `mj_forward`).
-- Priorities (user): build the project first, papers second, theory inline via short quizzes; homework is flexible.
+- MuJoCo grasping: soft default contacts let jaws squeeze through light objects (fixed with stiffer solref, elliptic cones + noslip); `mj_kinematics` doesn't update cameras (use `mj_forward`).
+- The gripper servo (kp 998, forcerange ±3.35 N·m) saturates past ~3 mrad of error, so squeeze force is either ~0 (jaw at its command) or maximal. Closing further past the pinch doesn't add force; it keeps pushing when the object shifts (cylinders squeezed out at SQUEEZE 0.3).
+- MuJoCo collides meshes as convex hulls. The gripper body's hull (fixed finger + servo housing) fills the jaw gap with a 22° wedge; v2 splits it into finger + housing (pickworld._split_fixed_jaw). v1 (tabletop.py) still uses the single hull.
+- SO-101 wrist_flex limit (±1.66 rad): a gripper-vertical pose 8 cm above most grasps is unreachable, and DLS IK seeded at the grasp gets stuck at the limit. Trace vertical lines with warm-started IK instead.
+- Eval noise: π₀.₅ samples a fresh action chunk each call, and ~30% of layouts flip between identical runs. Treat differences under ~10 points at n = 100 as noise.
+- Priorities (user): build the project first, papers second, theory inline via short quizzes; homework is flexible. Stay under $30/month on Modal unless the user OKs more.

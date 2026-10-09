@@ -8,9 +8,15 @@ The fine-tuned policy only ever saw a few phrasings ("pick up the red cube",
 "pick up the <colour> cube" so the policy stays in its training distribution.
 Pass raw=True to send the transcript unchanged and test how well π₀.₅'s language
 understanding generalises.
+
+say() speaks the robot's replies with macOS `say` (no extra installs; silent on
+other platforms).
 """
 
 from __future__ import annotations
+
+import shutil
+import subprocess
 
 import numpy as np
 
@@ -41,6 +47,24 @@ def record(seconds: float = 3.0) -> np.ndarray:
 def transcribe(audio: np.ndarray) -> str:
     segments, _ = _whisper().transcribe(audio, language="en", beam_size=1, vad_filter=True)
     return " ".join(s.text.strip() for s in segments).strip()
+
+
+_speech: subprocess.Popen | None = None
+
+
+def say(text: str, voice: str | None = None) -> None:
+    """Speak `text` without blocking (macOS `say`); waits for any earlier sentence to finish first."""
+    global _speech
+    if shutil.which("say") is None:
+        return
+    wait_speech()
+    _speech = subprocess.Popen(["say", *(["-v", voice] if voice else []), text])
+
+
+def wait_speech() -> None:
+    """Block until the robot stops talking, e.g. before recording so the mic doesn't hear it."""
+    if _speech is not None:
+        _speech.wait()
 
 
 def to_prompt(text: str, raw: bool = False) -> str | None:
