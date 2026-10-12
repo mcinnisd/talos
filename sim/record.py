@@ -38,11 +38,28 @@ import numpy as np
 from sim import expert
 from sim import tabletop as T
 from sim import expert2
-from sim.expert2 import PickExpert
+from sim.expert2 import PickExpert, PlaceExpert
 from sim.pickworld import PickWorld
 
 FPS = 10
+V3_RENDER_SCALE = 2  # v3: render 448 px and area-downsample to 224, like real 480 px frames shrunk to 224
 IMAGE_SIZE = 224
+
+
+def make_renderer(world) -> mujoco.Renderer:
+    scale = V3_RENDER_SCALE if getattr(world, "version", "v2") == "v3" else 1
+    return mujoco.Renderer(world.model, IMAGE_SIZE * scale, IMAGE_SIZE * scale)
+
+
+def render(renderer, data, cam: str) -> np.ndarray:
+    """One RGB frame at IMAGE_SIZE; larger renders are area-averaged down (anti-aliased like a real camera)."""
+    renderer.update_scene(data, camera=cam)
+    img = renderer.render()
+    if img.shape[0] > IMAGE_SIZE:
+        import cv2
+
+        img = cv2.resize(img, (IMAGE_SIZE, IMAGE_SIZE), interpolation=cv2.INTER_AREA)
+    return img.copy()
 PROMPTS = (
     "pick up the {c} cube",
     "grab the {c} cube",
@@ -76,24 +93,30 @@ def record_episode(model, data, renderer, rng) -> dict | None:
 
 
 def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: float = 0.0) -> dict | None:
-    ep = world.reset(rng)
+    try:
+        ep = world.reset(rng)
+    except RuntimeError:  # layout didn't fit
+        return None
+    Expert = PlaceExpert if ep.task == "place" else PickExpert
     sigma = float(rng.uniform(0, noise))
     m, d = world.model, world.data
     substeps = int(round(1 / (FPS * m.opt.timestep)))
     frames = {"image": [], "wrist_image": [], "state": [], "actions": []}
     try:
-        for _, label, executed in PickExpert(world, rng, noise=sigma, offset=offset).run(ep, FPS):
+        for _, label, executed in Expert(world, rng, noise=sigma, offset=offset).run(ep, FPS):
             for key, cam in (("image", T.SCENE_CAM), ("wrist_image", "gripper_cam")):
-                renderer.update_scene(d, camera=cam)
-                frames[key].append(renderer.render().copy())
+                frames[key].append(render(renderer, d, cam))
             frames["state"].append(d.qpos[:6].astype(np.float32))
             frames["actions"].append(label.astype(np.float32))
             d.ctrl[:6] = executed
             for _ in range(substeps):
                 mujoco.mj_step(m, d)
-    except RuntimeError:  # no feasible grasp for this layout
+    except RuntimeError:  # no feasible grasp, or the bowl out of reach, for this layout
         return None
-    if not world.lifted(ep):
+    if ep.task == "place":  # let the released object settle before judging (not recorded)
+        for _ in range(substeps * 10):
+            mujoco.mj_step(m, d)
+    if not world.success(ep):
         return None
     out = {k: np.stack(v) for k, v in frames.items()}
     out.update(task=np.array(ep.prompt), category=np.array(ep.category), target=np.array(ep.target.name),
@@ -102,13 +125,13 @@ def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: flo
 
 
 def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0,
-              offset: float = 0.0) -> tuple[int, int]:
+              offset: float = 0.0, world_version: str = "v2", task: str = "lift") -> tuple[int, int]:
     """Record `episodes` successful v2 episodes into `out`. Returns (kept, tried).
 
     Each try gets its own RNG stream (seed, worker, try), so any episode can be regenerated.
     """
-    world = PickWorld()
-    renderer = mujoco.Renderer(world.model, IMAGE_SIZE, IMAGE_SIZE)
+    world = PickWorld(world_version, task)
+    renderer = make_renderer(world)
     kept = tried = 0
     while kept < episodes:
         ep = record_episode_v2(world, renderer, np.random.default_rng([seed, worker, tried]), noise, offset)
@@ -132,12 +155,16 @@ def main() -> None:
     parser.add_argument("--noise", type=float, default=0.04, help="v2: max DART sigma (rad), drawn per episode")
     parser.add_argument("--workers", type=int, default=1, help="v2: parallel recording processes")
     parser.add_argument("--offset", type=float, default=0.0, help="v2: max near-grasp offset (m), see PickExpert")
+    parser.add_argument("--world", choices=("v2", "v3"), default="v2",
+                        help="with --v2: PickWorld cameras; v3 = the calibrated real cameras")
+    parser.add_argument("--task", choices=("lift", "place"), default="lift", help="with --v2: place = into the bowl")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
     if args.v2:
         counts = [args.episodes // args.workers + (w < args.episodes % args.workers) for w in range(args.workers)]
-        jobs = [(args.out, n, args.seed, args.noise, w, args.offset) for w, n in enumerate(counts)]
+        jobs = [(args.out, n, args.seed, args.noise, w, args.offset, args.world, args.task)
+                for w, n in enumerate(counts)]
         if args.workers > 1:
             import multiprocessing
 
@@ -147,7 +174,8 @@ def main() -> None:
             results = [record_v2(*jobs[0])]
         kept, tried = (sum(r[i] for r in results) for i in (0, 1))
         meta = {"fps": FPS, "image_size": IMAGE_SIZE, "episodes": kept, "tried": tried, "seed": args.seed,
-                "world": "sim/pickworld.py (v2)", "expert": "sim/expert2.py", "noise_max": args.noise,
+                "world": f"sim/pickworld.py ({args.world})", "task": args.task,
+                "render_scale": V3_RENDER_SCALE if args.world == "v3" else 1, "expert": "sim/expert2.py", "noise_max": args.noise,
                 "offset_max": args.offset, "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
                 "state": "joint angles (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
                 "actions": "clean expert joint-position targets (rad, absolute), same order; executed = actions + "

@@ -48,7 +48,7 @@ from sim import tabletop as T
 from sim.pickworld import PickWorld
 from sim.chunk_executor import MODES, ChunkExecutor, LatencyModel, SimulatedLink, request_period, smoothness
 from sim.policy_client import PolicyClient
-from sim.record import FPS, IMAGE_SIZE
+from sim.record import FPS, IMAGE_SIZE, make_renderer, render
 
 ACTION_HORIZON = 10
 
@@ -84,10 +84,7 @@ class ExpertOracle:
 
 
 def observe(model, data, renderer, prompt: str) -> tuple[dict, np.ndarray, np.ndarray]:
-    imgs = []
-    for cam in (T.SCENE_CAM, "gripper_cam"):
-        renderer.update_scene(data, camera=cam)
-        imgs.append(renderer.render().copy())
+    imgs = [render(renderer, data, cam) for cam in (T.SCENE_CAM, "gripper_cam")]
     obs = {
         "observation/image": imgs[0],
         "observation/wrist_image": imgs[1],
@@ -158,13 +155,13 @@ def run_episode_v2(client, world: PickWorld, renderer, ep, max_steps=90, execute
                 on_step()
             zmax = max(zmax, world.object_pose(target)[0][2])
             wrong = wrong or any(world.object_pose(o)[0][2] > o.half_height + 0.04 for o in ep.objects if o is not target)
-            lifted_for = lifted_for + 1 if world.lifted(ep) else 0
+            lifted_for = lifted_for + 1 if world.success(ep) else 0
             if lifted_for >= 10:
                 break
     success = lifted_for >= 10
     failure = (None if success else "wrong_object" if wrong else "miss" if not touched
-               else "failed_grasp" if zmax - z0 < 0.02 else "drop")
-    width = 2000 * float(target.half[0])  # mm across the jaws
+               else "failed_grasp" if zmax - z0 < 0.02 else "missed_bowl" if ep.task == "place" else "drop")
+    width = 2000 * min(h for _, h in target.closing_half_widths())  # mm across the jaws
     return {"prompt": ep.prompt, "category": ep.category, "heldout_phrasing": ep.heldout_phrasing,
             "target": target.name, "shape": target.shape, "width_mm": round(width, 1),
             "width_bin": "20-25" if width < 25 else "25-30" if width < 30 else "30-36",
@@ -184,8 +181,8 @@ def summarize_v2(results: list[dict]) -> None:
 
 
 def main_v2(args) -> None:
-    world = PickWorld()
-    renderer = mujoco.Renderer(world.model, IMAGE_SIZE, IMAGE_SIZE)
+    world = PickWorld(args.world, args.task)
+    renderer = make_renderer(world)
     client = PolicyClient(args.url)
     print("server:", client.metadata)
     results = []
@@ -195,7 +192,8 @@ def main_v2(args) -> None:
         if args.save_frames:
             frames = args.save_frames / f"ep{i:03d}"
             frames.mkdir(parents=True, exist_ok=True)
-        r = run_episode_v2(client, world, renderer, ep, execute=args.execute, frames_dir=frames, ensemble=args.ensemble)
+        r = run_episode_v2(client, world, renderer, ep, execute=args.execute, frames_dir=frames, ensemble=args.ensemble,
+                           max_steps=150 if ep.task == "place" else 90)
         results.append(r)
         print(f"ep {i:3d} {r['prompt']!r:44} {r['target']:16} success={r['success']!s:5} "
               f"{r['failure'] or '':12} steps={r['steps']} latency={r['latency_ms']:.0f} ms", flush=True)
@@ -271,6 +269,8 @@ def main() -> None:
     parser.add_argument("--save-frames", type=Path, default=None)
     parser.add_argument("--v2", action="store_true", help="PickWorld eval set (varied objects and prompts)")
     parser.add_argument("--out", type=Path, default=None, help="v2: write per-episode results as JSON")
+    parser.add_argument("--world", choices=("v2", "v3"), default="v2", help="v2: PickWorld cameras (v3 = real cameras)")
+    parser.add_argument("--task", choices=("lift", "place"), default="lift", help="v2: place = into the bowl")
     parser.add_argument("--ensemble", type=float, default=None, help="v2: temporal-ensemble decay K (ACT uses 0.01)")
     parser.add_argument("--mode", choices=("sync", *MODES), default="sync",
                         help="sync = sim freezes during inference (old behaviour); others run async")

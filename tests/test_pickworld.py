@@ -139,3 +139,48 @@ def test_voice_demo_resolves_commands(world):
     target, reply = _resolve(world, scene, "pick up the orange cube")
     assert target is None and reply.startswith("I don't see an orange one")
     assert _resolve(world, scene, "hmm")[0] is None
+
+
+@pytest.fixture(scope="module")
+def place_world():
+    try:
+        so101.model_dir()
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
+    return PickWorld("v3", "place")
+
+
+def test_v3_place_layout_keeps_objects_out_of_the_bowl_and_in_view(place_world):
+    from sim.pickworld import BOWL
+
+    for i in range(30):
+        ep = place_world.reset(np.random.default_rng([21, i]))
+        assert ep.task == "place" and ("bowl" in ep.prompt or "dish" in ep.prompt)
+        for o in ep.objects:
+            xy = place_world.object_pose(o)[0][:2]
+            assert np.linalg.norm(xy - ep.bowl_xy) > BOWL["outer_radius"]
+            assert place_world.in_scene_view(xy, margin=0.0)  # spawned 10 % inside; settling may drift a few mm
+        assert not place_world.in_bowl(ep)
+
+
+def test_place_expert_puts_target_in_bowl(place_world):
+    from sim.expert2 import PlaceExpert
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (10 * m.opt.timestep)))
+    ok = 0
+    for i in range(6):
+        rng = np.random.default_rng([3, i])
+        ep = w.reset(rng)
+        try:
+            for _, _, executed in PlaceExpert(w, rng, noise=0.02, offset=0.02).run(ep, fps=10):
+                d.ctrl[:6] = executed
+                for _ in range(substeps):
+                    mujoco.mj_step(m, d)
+        except RuntimeError:
+            continue
+        for _ in range(substeps * 10):
+            mujoco.mj_step(m, d)
+        ok += w.success(ep)
+    assert ok >= 4  # the expert places ~85 % of layouts (34/40 on seeds [3, 0..39])

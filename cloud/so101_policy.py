@@ -32,6 +32,10 @@ REPO_IDS = {  # LeRobot dataset per recording: v1 = 3 cubes (sim/tabletop.py), v
     "v1": "talos/so101_sim_pick",
     "v2": "talos/so101_sim_pick_v2",
     "v2g": "talos/so101_sim_pick_v2g",  # v2 + 10 mm approach gap + near-grasp offsets with corrections
+    # Sim vs real comparison (docs/experiment_plan.md): pick-and-place into the bowl, real cameras.
+    "v3sim": "talos/so101_place_v3_sim",    # SIM: sim/pickworld.py v3 place episodes
+    "v3real": "talos/so101_place_v3_real",  # REAL: converted teleop episodes
+    "v3mix": "talos/so101_place_v3_mix",    # SIM+REAL: both, real episodes repeated for a ~70/30 real/sim mix
 }
 ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
 DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute

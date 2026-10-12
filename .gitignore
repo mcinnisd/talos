@@ -227,3 +227,5 @@ models/
 # Recorded datasets (large; live in Modal/RunPod volumes, not git)
 data/
 MUJOCO_LOG.TXT
+sim_runs/
+calib_runs/

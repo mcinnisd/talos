@@ -249,3 +249,70 @@ def _half_for(obj: Obj, R: np.ndarray, world: PickWorld) -> float:
     z = R[:, 2]
     return min((h for off, h in obj.closing_half_widths()
                 if abs(np.cos(yaw + off) * z[0] + np.sin(yaw + off) * z[1]) > 0.9), default=obj.closing_half_widths()[0][1])
+
+
+# ----- place into the bowl (v3 "place" task) -----
+
+PLACE_PHASES = (("carry", 2.0), ("lower", 1.0), ("release", 0.6), ("retreat", 1.0))
+NOISY_PLACE_PHASES = ("carry", "lower")  # lower tapers to zero like descend
+RIM_CLEARANCE = 0.02  # object bottom this far above the rim while carrying
+DROP_HEIGHT = 0.012  # object bottom this far above the bowl floor at release
+RELEASE_GRIP = 1.0  # rad, open enough to let any object go
+PLACE_ROT_WEIGHT = 0.005  # above the bowl the gripper may tilt (a vertical gripper can't reach 10+ cm up)
+PLACE_POS_TOL = 0.004
+
+
+class PlaceExpert(PickExpert):
+    """PickExpert's grasp and lift, then carry over the bowl, lower, open, and back off.
+
+    Above the bowl only the position is held tightly: the wrist_flex limit keeps a vertical gripper
+    below ~9 cm, so the carry lets the gripper tilt (10-30 deg) to clear the rim.
+    """
+
+    def _soft_line(self, p0, p1, R, q, steps):
+        out = []
+        for k in range(1, steps + 1):
+            q, pos_err, _ = ik.solve(self.w.model, self.w.data, p0 + min_jerk(k / steps) * (p1 - p0), R, q,
+                                     iters=150, rot_weight=PLACE_ROT_WEIGHT)
+            if pos_err > PLACE_POS_TOL:
+                raise RuntimeError(f"bowl unreachable ({1000 * pos_err:.0f} mm off)")
+            out.append(q)
+        return out
+
+    def run(self, ep: Episode, fps: float):
+        label = None
+        R = None
+        for phase, label, executed in super().run(ep, fps):
+            yield phase, label, executed
+        if ep.bowl_xy is None:
+            return
+        from sim.pickworld import BOWL
+
+        obj = ep.target
+        site, R = ik.site_pose(self.w.model, _kin(self.w, label))
+        bottom = self.w.object_pose(obj)[0][2] - obj.half_height
+        below = site[2] - bottom  # object bottom sits this far below the site while held
+        z_carry = max(site[2], BOWL["height"] + RIM_CLEARANCE + below)
+        z_release = BOWL["base"] + DROP_HEIGHT + below
+        p_above = np.r_[ep.bowl_xy, z_carry]
+        p_release = np.r_[ep.bowl_xy, z_release]
+        targets = {"carry": (site, p_above), "lower": (p_above, p_release), "retreat": (p_release, p_above)}
+        n = np.zeros(5)
+        for phase, duration in PLACE_PHASES:
+            start = label.copy()
+            steps = max(1, int(round(duration * fps)))
+            if phase in targets:
+                arm = self._soft_line(*targets[phase], R, start[:5], steps)
+            else:
+                arm = [start[:5]] * steps
+            grip = RELEASE_GRIP if phase in ("release", "retreat") else start[5]
+            for k in range(1, steps + 1):
+                label = np.r_[arm[k - 1], start[5] + min_jerk(k / steps) * (grip - start[5])]
+                if self.noise > 0 and phase in NOISY_PLACE_PHASES:
+                    scale = 1 - k / steps if phase == "lower" else 1.0
+                    n = self.corr * n + np.sqrt(1 - self.corr**2) * scale * self.noise * self.rng.normal(size=5)
+                else:
+                    n *= self.corr
+                executed = label.copy()
+                executed[:5] += n
+                yield phase, label.copy(), executed
