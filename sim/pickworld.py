@@ -57,6 +57,12 @@ V3_HALF = {  # nominal box half-extents (x along the length, y across the jaws, 
     "log": np.array([2.375, 1.125, 1.125]) * INCH / 2,  # cylinder lying on its side, axis along x
     "triangle": np.array([1.625, 1.125, 0.78]) * INCH / 2,  # roof prism: 1 5/8 base, 1 1/8 sides, 1 1/8 deep
 }
+# Grip realism (review 2026-10-11). MuJoCo uses the larger friction of a contact pair, so blocks, jaws, table and
+# bowl all get ~0.5 (wood on PLA / wood / glaze is ~0.3-0.6; it was 1.2-1.5, so grasps were too forgiving).
+# The real gripper servo (STS3215, 7.4 V, ~1.9 N m stall) runs with LeRobot's 50 % torque limit, so ~1 N m
+# (upstream model: 3.35 N m). Jaw contacts use the blocks' stiff solref so the jaws don't sink 4-7 mm in.
+V3_FRICTION = 0.5
+V3_GRIP_TORQUE = 1.0
 V3_SIZE_JITTER = 0.04  # +-4 %: the real blocks are uniform; a little variation for robustness
 V3_NOUNS = {"cube": ("cube", "block", "square"), "brick": ("brick", "rectangle", "long block"),
             "log": ("cylinder", "log", "round block"), "triangle": ("triangle", "roof", "triangle block")}
@@ -254,7 +260,7 @@ def _add_bowl(spec) -> None:
                       material=f"glaze_{name}", contype=0, conaffinity=0, group=1, mass=0, density=0)
     # Collision: rings of 4 mm plates whose free face lies on the profile chords (invisible).
     n, t = b["segments"], 0.004
-    hide = dict(rgba=[0, 0, 0, 0], friction=[1.0, 0.01, 0.001], group=3)
+    hide = dict(rgba=[0, 0, 0, 0], friction=[0.4, 0.005, 0.0001], group=3)  # glossy glaze
     r_in = b["outer_radius"] - b["wall"]
     body.add_geom(name="bowl_base", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.016, b["base"] / 2, 0],
                   pos=[0, 0, b["base"] / 2], **hide)
@@ -297,7 +303,7 @@ def _add_v3_objects(spec) -> None:
             body = spec.worldbody.add_body(name=name, pos=[*(PARK + [0.1 * i, 0.1 * ci]), 0.05])
             body.add_freejoint(name=name)
             h = V3_HALF[shape]
-            common = dict(name=name, rgba=rgba, friction=[1.2, 0.01, 0.001], condim=4,
+            common = dict(name=name, rgba=rgba, friction=[V3_FRICTION, 0.01, 0.001], condim=4,
                           solref=CUBE_SOLREF, solimp=[*CUBE_SOLIMP, 0.5, 2])
             if shape == "log":  # rolling friction (condim 6): a pinched cylinder otherwise rolls out of the jaws
                 common.update(condim=6, friction=[1.5, 0.02, 0.004])  # (17/30 -> 20/30 expert places, logs only)
@@ -417,6 +423,14 @@ class PickWorld:
         if bowl:
             _add_bowl(spec)
         _split_fixed_jaw(spec)
+        if version == "v3":
+            spec.geom("floor").friction = [V3_FRICTION, 0.005, 0.0001]
+            for body in ("gripper", "moving_jaw_so101_v1"):
+                for g in spec.body(body).geoms:
+                    if g.contype:
+                        g.friction = [V3_FRICTION, 0.005, 0.0001]
+                        g.solref, g.solimp = list(CUBE_SOLREF), [*CUBE_SOLIMP, 0.5, 2]
+            spec.actuator("gripper").forcerange = [-V3_GRIP_TORQUE, V3_GRIP_TORQUE]
         return spec
 
     # ----- per-episode randomisation -----

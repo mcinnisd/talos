@@ -177,6 +177,57 @@ class PickExpert:
             off[2] = max(off[2], top + 0.003 + FINGERTIP_BELOW_SITE - p_grasp[2])
         return off
 
+    def _near_bowl(self, qs, ep: Episode, margin: float = 0.01) -> bool:
+        """Does the gripper come within `margin` of the bowl's collision shape anywhere along joints qs?"""
+        if ep.bowl_xy is None:
+            return False
+        from sim.pickworld import BOWL
+
+        m, s = self.w.model, self.scratch
+        if not hasattr(self, "_bowl_geoms"):
+            bowl = m.body("bowl").id
+            self._bowl_geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == bowl and m.geom_contype[g]]
+        s.qpos[:] = self.w.data.qpos
+        for q in qs:
+            s.qpos[:5] = q
+            mujoco.mj_kinematics(m, s)
+            for g in self.jaw_geoms + self.fixed_geoms:
+                p = s.geom_xpos[g]
+                if (np.linalg.norm(p[:2] - ep.bowl_xy) > BOWL["outer_radius"] + m.geom_rbound[g] + margin
+                        or p[2] > BOWL["height"] + m.geom_rbound[g] + margin):
+                    continue  # bounding sphere clear of the bowl: skip the exact check
+                if any(mujoco.mj_geomDistance(m, s, g, b, margin, self._fr) < margin for b in self._bowl_geoms):
+                    return True
+        return False
+
+    def _reach(self, q0, q_top, p_grasp, R, ep: Episode, steps: int) -> list[np.ndarray]:
+        """Joint-space min-jerk to the approach pose. If that sweeps the gripper through the bowl, go up and over:
+        rise straight up from the start, cross high to above the target, then down to the approach pose."""
+        direct = [q0 + min_jerk(k / steps) * (q_top - q0) for k in range(1, steps + 1)]
+        if not self._near_bowl(direct, ep):
+            return direct
+        from sim.pickworld import BOWL
+
+        m, d = self.w.model, self.w.data
+        z_safe = BOWL["height"] + 0.09
+        p0, R0 = ik.site_pose(m, _kin(self.w, np.r_[q0, d.qpos[5]]))
+        q_up, err_up, _ = ik.solve(m, d, np.r_[p0[:2], max(p0[2], z_safe)], R0, q0, iters=200)
+        # Above the target as high as the arm can keep the gripper pointing down (far out it can't reach z_safe).
+        _, q_over = self._trace_up(p_grasp, R, q_top, max(z_safe - p_grasp[2], 0.0))
+        if err_up > 5e-3:
+            raise RuntimeError("no reach path clear of the bowl")
+        n1, n2 = steps // 4, steps // 2
+        path = [q0 + min_jerk(k / n1) * (q_up - q0) for k in range(1, n1 + 1)]
+        path += [q_up + min_jerk(k / (n2 - n1)) * (q_over - q_up) for k in range(1, n2 - n1 + 1)]
+        path += [q_over + min_jerk(k / (steps - n2)) * (q_top - q_over) for k in range(1, steps - n2 + 1)]
+        if self._near_bowl(path[n1:], ep):  # the straight rise may start near the bowl; the rest must clear it
+            raise RuntimeError("no reach path clear of the bowl")
+        return path
+
+    def _site_xy(self, q) -> np.ndarray:
+        d = _kin(self.w, np.r_[q, self.w.data.qpos[5]])
+        return ik.site_pose(self.w.model, d)[0][:2]
+
     def run(self, ep: Episode, fps: float):
         """Yield (phase, label (6,), executed (6,)) per control step. The caller steps physics."""
         R, q_grasp, approach, first, pinch = self._grasp(ep.target, self.w.data.qpos[:5].copy())
@@ -199,7 +250,7 @@ class PickExpert:
             if phase == "reach":
                 q_grasp, *_ = ik.solve(self.w.model, self.w.data, p_grasp, R, q_grasp)
                 _, q_top = self._trace_up(p_grasp, R, q_grasp, approach)
-                arm = [start[:5] + min_jerk(k / steps) * (q_top - start[:5]) for k in range(1, steps + 1)]
+                arm = self._reach(start[:5], q_top, p_grasp, R, ep, steps)
                 grip = grip_open
             elif phase in ("descend", "lift"):
                 p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
