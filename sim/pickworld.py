@@ -96,17 +96,32 @@ V3_TABLE_RGB = ((0.34, 0.33, 0.30), (0.31, 0.30, 0.27))  # two close tones (the 
 V3_COOL, V3_WARM = np.array([0.95, 1.0, 1.04]), np.array([1.12, 0.98, 0.82])
 V3_LIGHT = {"intensity": (0.45, 0.8), "ambient": (0.0, 0.08)}
 V3_CAM_JITTER = (0.03, 3.0)  # scene camera: +-3 cm per axis, up to 3 deg; covers calibration error
-V3_VISIBLE_MARGIN = 0.1  # objects spawn only where the scene camera sees them, this far inside the square crop
+V3_VISIBLE_MARGIN = 0.04  # every part of each object and the bowl spawns at least this far inside the square crop
 
-# Bowl for the place task (v3): David's handmade bowl, measured 2026-10-10: 6.25 in across, 2 in tall,
-# 1.5 in deep inside (so a ~0.5 in base). Wall thickness not measured yet (8 mm assumed). Collision is a base
-# disc plus a ring of wall boxes, because MuJoCo collides a mesh as its convex hull (a solid lump, not a bowl).
-BOWL = {"outer_radius": 0.0794, "height": 0.0508, "wall": 0.008, "base": 0.0127, "segments": 24,
-        "rgba": (0.05, 0.05, 0.06, 1)}
-# Glaze (David's photos, 2026-10-11): outside and rim glossy black; inside split by two roughly parallel
-# diagonal lines into glossy black (~1/3), speckled light blue (~1/4) and matte off-white (the rest), with the
-# rim white on the white side. Coordinate u runs across the split lines, in units of the inner radius.
-BOWL_GLAZE = {  # name: (rgb, specular, shininess, speckle), u range
+# Bowl for the place task (v3): David's handmade bowl, 2026-10-10/12: 6.25 in across, 2 in tall outside, 1.5 in
+# deep inside (so a ~0.5 in base), a thin rounded rim, a curved outside tapering to a small foot, and a gentle
+# taper inside down to the centre. MuJoCo collides a mesh as its convex hull (a solid lump), so the visual is a
+# revolved mesh and the collision is rings of thin plates that follow the same inside and outside profiles.
+BOWL = {"outer_radius": 0.0794, "height": 0.0508, "wall": 0.006, "base": 0.0127, "foot_radius": 0.038,
+        "segments": 24}
+
+
+def bowl_inner_z(r):
+    """Inside surface height at radius r: lowest (the base) at the centre, rising gently to just under the rim."""
+    r_in = BOWL["outer_radius"] - BOWL["wall"]
+    return BOWL["base"] + (BOWL["height"] - 0.002 - BOWL["base"]) * (np.asarray(r) / r_in) ** 2
+
+
+def bowl_outer_z(r):
+    """Outside surface height at radius r, from the foot up to just under the rim."""
+    R, rf = BOWL["outer_radius"], BOWL["foot_radius"]
+    return (BOWL["height"] - 0.003) * np.clip((np.asarray(r) - rf) / (R - rf), 0, 1) ** 1.4
+
+
+# Glaze (David's photos, 2026-10-11), inside and out: split by two roughly parallel diagonal lines into glossy
+# black (~1/3), speckled light blue (~1/4) and matte off-white (the rest). Coordinate u runs across the split
+# lines, in units of the inner radius.
+BOWL_GLAZE = {  # name: (rgb, specular, shininess, speckle, u range)
     "black": ((0.05, 0.05, 0.06), 0.9, 0.9, 0.0, (-1.0, -0.3)),
     "blue": ((0.58, 0.65, 0.77), 0.5, 0.6, 0.15, (-0.3, 0.1)),
     "white": ((0.80, 0.79, 0.74), 0.1, 0.1, 0.03, (0.1, 1.0)),
@@ -189,60 +204,82 @@ def _glaze(u: float) -> str:
     return next(k for k, g in BOWL_GLAZE.items() if g[4][0] <= u <= g[4][1] + 1e-9)
 
 
+def _bowl_profile() -> list[tuple[float, float]]:
+    """(r, z) outline of the bowl's cross-section: underside, outside, rounded rim, inside down to the centre."""
+    R, H, rf, w = BOWL["outer_radius"], BOWL["height"], BOWL["foot_radius"], BOWL["wall"]
+    r_in = R - w
+    pts = [(0.0, 0.0), (rf, 0.0)]
+    pts += [(r, float(bowl_outer_z(r))) for r in np.linspace(rf, R, 14)[1:]]
+    pts += [(R - w / 2 + w / 2 * np.cos(t), H - w / 2 + w / 2 * np.sin(t)) for t in np.linspace(0.3, np.pi, 7)]
+    pts += [(r, float(bowl_inner_z(r))) for r in np.linspace(r_in, 0, 16)[1:]]
+    return pts
+
+
 def _add_bowl(spec) -> None:
-    """Static bowl body (moved per episode via model.body_pos): base disc + ring of wall boxes for collision, all
-    glossy black like the outside, plus thin visual-only overlays that paint the inside with the three glazes."""
+    """Static bowl body (moved and turned per episode): a revolved visual mesh split into the three glazes, plus
+    invisible collision plates along the inside, rim and outside."""
     b = BOWL
     body = spec.worldbody.add_body(name="bowl", pos=BOWL_PARK.tolist())
     for name, (rgb, specular, shininess, speckle, _) in BOWL_GLAZE.items():
         mat = spec.add_material(name=f"glaze_{name}", specular=specular, shininess=shininess,
-                                reflectance=0.1 if name == "black" else 0.0)
-        if speckle:  # fine dark specks, as on the real glaze
-            spec.add_texture(name=f"glaze_{name}", type=mujoco.mjtTexture.mjTEXTURE_2D,
-                             builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT, mark=mujoco.mjtMark.mjMARK_RANDOM,
-                             random=speckle, rgb1=list(rgb), rgb2=list(rgb),
-                             markrgb=[0.25, 0.25, 0.28], width=256, height=256)
-            mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = f"glaze_{name}"
-            mat.texrepeat = [2, 2]
-        else:
-            mat.rgba = [*rgb, 1]
-    black = "glaze_black"
-    paint = dict(contype=0, conaffinity=0, mass=0, density=0)
-    r_mid = b["outer_radius"] - b["wall"] / 2
+                                reflectance=0.1 if name == "black" else 0.0, rgba=[*rgb, 1])
+    # Visual: revolve the profile; each triangle takes the glaze of where it sits across the split lines (the
+    # pattern runs over the outside too). One mesh per glaze, no collision.
+    prof = _bowl_profile()
+    n_ang = 180
+    ang = np.linspace(0, 2 * np.pi, n_ang, endpoint=False)
+    ring = np.array([[(r * np.cos(t), r * np.sin(t), z) for t in ang] for r, z in prof])
+    faces = {k: [] for k in BOWL_GLAZE}
+    for i in range(len(prof) - 1):
+        for j in range(n_ang):
+            j2 = (j + 1) % n_ang
+            for tri in (((i, j), (i + 1, j2), (i, j2)), ((i, j), (i + 1, j), (i + 1, j2))):
+                p = [ring[v] for v in tri]
+                if np.linalg.norm(np.cross(p[1] - p[0], p[2] - p[0])) < 1e-10:  # collapsed at the centre
+                    continue
+                u = np.mean([q[0] for q in p]) / (b["outer_radius"] - b["wall"])
+                faces[_glaze(u)].append(tri)
+    for name, fl in faces.items():
+        index = {}
+        for tri in fl:
+            for v in tri:
+                index.setdefault(v, len(index))
+        verts = np.array([ring[v] for v in index])
+        front = [[index[v] for v in tri] for tri in fl]
+        back = [[f[0] + len(verts), f[2] + len(verts), f[1] + len(verts)] for f in front]  # both sides drawn
+        mesh = spec.add_mesh(name=f"bowl_{name}", uservert=np.vstack([verts, verts]).ravel().tolist(),
+                             userface=np.ravel(front + back).tolist())
+        mesh.inertia = mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
+        body.add_geom(name=f"bowl_vis_{name}", type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"bowl_{name}",
+                      material=f"glaze_{name}", contype=0, conaffinity=0, group=1, mass=0, density=0)
+    # Collision: rings of 4 mm plates whose free face lies on the profile chords (invisible).
+    n, t = b["segments"], 0.004
+    hide = dict(rgba=[0, 0, 0, 0], friction=[1.0, 0.01, 0.001], group=3)
     r_in = b["outer_radius"] - b["wall"]
-    body.add_geom(name="bowl_base", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[b["outer_radius"], b["base"] / 2, 0],
-                  pos=[0, 0, b["base"] / 2], material=black, friction=[1.0, 0.01, 0.001])
-    # Inside floor: 3 mm strips across u, each as long as the chord through the middle of the wall, so their ends
-    # hide inside the wall. Tops sit 0.2 mm above the collision floor.
-    strip = 0.003
-    for i, u0 in enumerate(np.arange(-r_mid, r_mid, strip)):
-        uc = min(u0 + strip / 2, r_mid - 1e-4)
-        half_len = np.sqrt(max(r_mid**2 - uc**2, 0.0))
-        if half_len < 1e-3:
-            continue
-        body.add_geom(name=f"bowl_floor{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[strip / 2 * 1.02, half_len, 0.0004],
-                      pos=[uc, 0, b["base"] - 0.0002], material=f"glaze_{_glaze(uc / r_in)}", **paint)
-    n = b["segments"]
-    seg_half = np.pi * b["outer_radius"] / n * 1.05  # slight overlap so blocks can't slip between segments
-    for k in range(n):
-        a = 2 * np.pi * k / n
-        q = np.zeros(4)
-        mujoco.mju_axisAngle2Quat(q, [0, 0, 1], a)
-        c, s_ = np.cos(a), np.sin(a)
-        body.add_geom(name=f"bowl_wall{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
-                      size=[b["wall"] / 2, seg_half, b["height"] / 2],
-                      pos=[r_mid * c, r_mid * s_, b["height"] / 2], quat=q.tolist(),
-                      material=black, friction=[1.0, 0.01, 0.001])
-        glaze = _glaze(c)
-        inner_half = np.pi * r_in / n * 1.05
-        body.add_geom(name=f"bowl_inner{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
-                      size=[0.0004, inner_half, (b["height"] - b["base"]) / 2 - 0.001],
-                      pos=[(r_in - 0.0003) * c, (r_in - 0.0003) * s_, (b["height"] + b["base"]) / 2 - 0.001],
-                      quat=q.tolist(), material=f"glaze_{glaze}", **paint)
-        if glaze == "white":  # the rim is white on the white side
-            body.add_geom(name=f"bowl_rim{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
-                          size=[b["wall"] / 2, seg_half, 0.0004], pos=[r_mid * c, r_mid * s_, b["height"] + 0.0002],
-                          quat=q.tolist(), material="glaze_white", **paint)
+    body.add_geom(name="bowl_base", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.016, b["base"] / 2, 0],
+                  pos=[0, 0, b["base"] / 2], **hide)
+    inner = [(r0, r1, bowl_inner_z, 1) for r0, r1 in zip((0.015, 0.03, 0.045, 0.058), (0.03, 0.045, 0.058, r_in))]
+    outer = [(r0, r1, bowl_outer_z, -1) for r0, r1 in zip((b["foot_radius"], 0.055, 0.068),
+                                                         (0.055, 0.068, b["outer_radius"]))]
+    rim = [(r_in, b["outer_radius"], lambda r: b["height"] + 0 * np.asarray(r), 1)]
+    k = 0
+    for r0, r1, zf, side in inner + rim + outer:
+        z0, z1 = float(zf(r0)), float(zf(r1))
+        dr, dz = r1 - r0, z1 - z0
+        length = np.hypot(dr, dz)
+        nrm = np.array([-dz, dr]) / length * side  # free side: up into the cavity (inside, rim) or down-out (outside)
+        mid = np.array([(r0 + r1) / 2, (z0 + z1) / 2]) - nrm * t / 2
+        tilt = np.zeros(4)
+        mujoco.mju_axisAngle2Quat(tilt, [0, 1, 0], -np.arctan2(dz, dr))
+        for s_ in range(n):
+            a = 2 * np.pi * s_ / n
+            yaw, q = np.zeros(4), np.zeros(4)
+            mujoco.mju_axisAngle2Quat(yaw, [0, 0, 1], a)
+            mujoco.mju_mulQuat(q, yaw, tilt)
+            body.add_geom(name=f"bowl_wall{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
+                          size=[length / 2 * 1.08, np.pi * r1 / n * 1.1, t / 2],
+                          pos=[mid[0] * np.cos(a), mid[0] * np.sin(a), mid[1]], quat=q.tolist(), **hide)
+            k += 1
 
 
 def _add_v3_objects(spec) -> None:
@@ -333,6 +370,7 @@ class PickWorld:
         self._cam_pos0 = m.cam_pos[self._cam].copy()
         self._cam_quat0 = m.cam_quat[self._cam].copy()
         self._bowl = m.body("bowl").id if task == "place" else None
+        self._seg = None  # small segmentation renderer for the start-pose occlusion check (made on first use)
         self._light_diffuse0 = m.light_diffuse.copy()
         self._wood = m.material("wood").id
         self._wood_rgba0 = m.mat_rgba[self._wood].copy()
@@ -482,7 +520,8 @@ class PickWorld:
                 for _ in range(200):
                     r, a = rng.uniform(*SPAWN_RADIUS), rng.uniform(*angles)
                     xy = np.array([r * np.cos(a), r * np.sin(a)])
-                    if all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed) and self.in_scene_view(xy):
+                    if all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed) and self.footprint_in_view(
+                            xy, np.linalg.norm(obj.half[:2]), 2 * obj.half_height):
                         break
                 placed.append(xy)
                 yaw = rng.uniform(-np.pi, np.pi)
@@ -496,7 +535,11 @@ class PickWorld:
                 self._resize(obj, self._random_half(obj.shape, rng))
             q = HOME + rng.uniform(-arm_noise, arm_noise, 6)
             q[5] = HOME[5]
-            for _ in range(100):
+            for attempt in range(200):
+                if attempt and attempt % 20 == 0:  # some jitters / arm poses leave too little clear view: redraw
+                    self._jitter_visuals(rng)
+                    q = HOME + rng.uniform(-arm_noise, arm_noise, 6)
+                    q[5] = HOME[5]
                 layout = self._layout(chosen, rng)
                 if layout is None:
                     continue
@@ -507,7 +550,7 @@ class PickWorld:
                     d.qpos[obj.qadr: obj.qadr + 7] = [xy[0], xy[1], obj.half_height, np.cos(yaw / 2), 0, 0,
                                                       np.sin(yaw / 2)]
                 d.qpos[:6] = q
-                if not self._bowl_touched():
+                if not self._bowl_touched() and not self._arm_hides(bowl_xy, chosen, positions):
                     break
             else:
                 raise RuntimeError("could not fit the bowl and objects in view")
@@ -539,6 +582,36 @@ class PickWorld:
             mujoco.mj_forward(m, d)
         return Episode(chosen, target, prompt, category, heldout, self.task, bowl_xy)
 
+    def _arm_hides(self, bowl_xy, chosen, positions, size: int = 128) -> bool:
+        """Does the arm, in its start pose, cover any part of the bowl or a block in the scene camera?"""
+        m, d = self.model, self.data
+        if self._seg is None:
+            self._seg = mujoco.Renderer(m, size, size)
+            self._seg.enable_segmentation_rendering()
+            scenery = {0, self._bowl, *(o.body for o in self.objects.values())}
+            self._arm_geom = np.array([m.geom_bodyid[g] not in scenery for g in range(m.ngeom)])
+        mujoco.mj_forward(m, d)
+        self._seg.update_scene(d, camera=SCENE_CAM)
+        ids = self._seg.render()[..., 0]
+        arm = (ids >= 0) & self._arm_geom[np.clip(ids, 0, m.ngeom - 1)]
+        arm = arm | np.roll(arm, 1, 0) | np.roll(arm, -1, 0) | np.roll(arm, 1, 1) | np.roll(arm, -1, 1)  # 1 px pad
+        R = np.zeros(9)
+        mujoco.mju_quat2Mat(R, m.cam_quat[self._cam])
+        f = size / 2 / np.tan(np.radians(m.cam_fovy[self._cam]) / 2)
+        a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+        items = [(bowl_xy, BOWL["outer_radius"], BOWL["height"])]
+        items += [(xy, np.linalg.norm(o.half[:2]), 2 * o.half_height) for o, xy in zip(chosen, positions)]
+        for xy, rad, h in items:
+            for z in (0.0, h):
+                for r in (rad, rad / 2):
+                    for t in a:
+                        pt = R.reshape(3, 3).T @ (np.array([xy[0] + r * np.cos(t), xy[1] + r * np.sin(t), z])
+                                                  - m.cam_pos[self._cam])
+                        u, v = int(size / 2 + f * pt[0] / -pt[2]), int(size / 2 - f * pt[1] / -pt[2])
+                        if 0 <= u < size and 0 <= v < size and arm[v, u]:
+                            return True
+        return False
+
     def _bowl_touched(self) -> bool:
         """Start-pose clash: anything but the floor touching the bowl, or the arm touching an object."""
         m, d = self.model, self.data
@@ -555,14 +628,17 @@ class PickWorld:
                 return True
         return False
 
-    def _layout(self, chosen, rng, tries: int = 60):
+    def _layout(self, chosen, rng, tries: int = 200):
         """(bowl xy or None, [object xy]) with every object in view, spaced, and clear of the bowl; None if stuck."""
         angles = V3_SPAWN_ANGLE if self.version == "v3" else SPAWN_ANGLE
         bowl_xy = None
         if self._bowl is not None:
-            r, a = rng.uniform(*BOWL_SPAWN_RADIUS), rng.uniform(*angles)
-            bowl_xy = np.array([r * np.cos(a), r * np.sin(a)])
-            if not self.in_scene_view(bowl_xy, margin=V3_VISIBLE_MARGIN + 0.05):
+            for _ in range(tries):  # the whole bowl must be in view: about half the spawn ring qualifies
+                r, a = rng.uniform(*BOWL_SPAWN_RADIUS), rng.uniform(*angles)
+                bowl_xy = np.array([r * np.cos(a), r * np.sin(a)])
+                if self.footprint_in_view(bowl_xy, BOWL["outer_radius"], BOWL["height"]):
+                    break
+            else:
                 return None
         placed = []
         for obj in chosen:
@@ -571,25 +647,33 @@ class PickWorld:
                 xy = np.array([r * np.cos(a), r * np.sin(a)])
                 clear = bowl_xy is None or (np.linalg.norm(xy - bowl_xy)
                                             > BOWL["outer_radius"] + BOWL_CLEARANCE + np.linalg.norm(obj.half[:2]))
-                if clear and self.in_scene_view(xy) and all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed):
+                if clear and self.footprint_in_view(xy, np.linalg.norm(obj.half[:2]), 2 * obj.half_height) and all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed):
                     placed.append(xy)
                     break
             else:
                 return None
         return bowl_xy, placed
 
-    def in_scene_view(self, xy, margin: float = V3_VISIBLE_MARGIN) -> bool:
-        """v3: is table point xy inside the nominal scene camera's square view (with `margin`)? v2: always."""
+    def in_scene_view(self, xy, margin: float = V3_VISIBLE_MARGIN, z: float = 0.0) -> bool:
+        """v3: is point (xy, z) inside the scene camera's current (jittered) square view, `margin` of the half-width
+        in from the edge? v2: always."""
         if self.version != "v3":
             return True
         m = self.model
         R = np.zeros(9)
-        mujoco.mju_quat2Mat(R, self._cam_quat0)
-        p = R.reshape(3, 3).T @ (np.array([xy[0], xy[1], 0.0]) - self._cam_pos0)  # camera frame, looks down -z
+        mujoco.mju_quat2Mat(R, m.cam_quat[self._cam])
+        p = R.reshape(3, 3).T @ (np.array([xy[0], xy[1], z]) - m.cam_pos[self._cam])  # camera frame, looks down -z
         if p[2] >= 0:
             return False
         half = np.tan(np.radians(m.cam_fovy[self._cam]) / 2) * (1 - margin)
         return abs(p[0] / -p[2]) < half and abs(p[1] / -p[2]) < half
+
+    def footprint_in_view(self, xy, radius: float, height: float, margin: float = V3_VISIBLE_MARGIN) -> bool:
+        """Is the whole of an upright cylinder (centre xy, `radius`, `height`) in the current scene view? Checks its
+        bottom and top circles, so a block at any yaw, or the bowl rim, can't hang off the edge of the image."""
+        a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
+        ring = np.asarray(xy)[None] + radius * np.stack([np.cos(a), np.sin(a)], 1)
+        return all(self.in_scene_view(p, margin, z) for z in (0.0, height) for p in ring)
 
     # ----- state queries -----
 

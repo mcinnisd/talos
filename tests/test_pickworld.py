@@ -153,14 +153,22 @@ def place_world():
 def test_v3_place_layout_keeps_objects_out_of_the_bowl_and_in_view(place_world):
     from sim.pickworld import BOWL
 
+    fitted = 0
     for i in range(30):
-        ep = place_world.reset(np.random.default_rng([21, i]))
+        try:
+            ep = place_world.reset(np.random.default_rng([21, i]))
+        except RuntimeError:  # a few % of draws can't fit everything in view and clear of the arm; callers skip
+            continue
+        fitted += 1
         assert ep.task == "place" and ("bowl" in ep.prompt or "dish" in ep.prompt)
         for o in ep.objects:
             xy = place_world.object_pose(o)[0][:2]
             assert np.linalg.norm(xy - ep.bowl_xy) > BOWL["outer_radius"]
-            assert place_world.in_scene_view(xy, margin=0.0)  # spawned 10 % inside; settling may drift a few mm
+            # every part in the (jittered) view; spawned 4 % inside, settling may drift a few mm
+            assert place_world.footprint_in_view(xy, np.linalg.norm(o.half[:2]), 2 * o.half_height, margin=0.0)
+        assert place_world.footprint_in_view(ep.bowl_xy, BOWL["outer_radius"], BOWL["height"], margin=0.0)
         assert not place_world.in_bowl(ep)
+    assert fitted >= 27
 
 
 def test_place_expert_puts_target_in_bowl(place_world):
