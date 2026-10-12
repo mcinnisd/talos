@@ -102,7 +102,15 @@ V3_VISIBLE_MARGIN = 0.1  # objects spawn only where the scene camera sees them, 
 # 1.5 in deep inside (so a ~0.5 in base). Wall thickness not measured yet (8 mm assumed). Collision is a base
 # disc plus a ring of wall boxes, because MuJoCo collides a mesh as its convex hull (a solid lump, not a bowl).
 BOWL = {"outer_radius": 0.0794, "height": 0.0508, "wall": 0.008, "base": 0.0127, "segments": 24,
-        "rgba": (0.72, 0.62, 0.50, 1)}
+        "rgba": (0.05, 0.05, 0.06, 1)}
+# Glaze (David's photos, 2026-10-11): outside and rim glossy black; inside split by two roughly parallel
+# diagonal lines into glossy black (~1/3), speckled light blue (~1/4) and matte off-white (the rest), with the
+# rim white on the white side. Coordinate u runs across the split lines, in units of the inner radius.
+BOWL_GLAZE = {  # name: (rgb, specular, shininess, speckle), u range
+    "black": ((0.05, 0.05, 0.06), 0.9, 0.9, 0.0, (-1.0, -0.3)),
+    "blue": ((0.58, 0.65, 0.77), 0.5, 0.6, 0.15, (-0.3, 0.1)),
+    "white": ((0.80, 0.79, 0.74), 0.1, 0.1, 0.03, (0.1, 1.0)),
+}
 BOWL_SPAWN_RADIUS = (0.19, 0.27)  # bowl centre from the base: clear of the shoulder, reachable from above
 BOWL_CLEARANCE = 0.06  # rim-to-object gap at spawn: the open jaws hit the wall below ~5 cm
 BOWL_PARK = np.array([3.0, -3.0, 0.0])
@@ -176,23 +184,65 @@ class Episode:
     bowl_xy: np.ndarray | None = None
 
 
+def _glaze(u: float) -> str:
+    u = float(np.clip(u, -1.0, 1.0))
+    return next(k for k, g in BOWL_GLAZE.items() if g[4][0] <= u <= g[4][1] + 1e-9)
+
+
 def _add_bowl(spec) -> None:
-    """Static bowl body (moved per episode via model.body_pos): base disc + ring of wall boxes."""
+    """Static bowl body (moved per episode via model.body_pos): base disc + ring of wall boxes for collision, all
+    glossy black like the outside, plus thin visual-only overlays that paint the inside with the three glazes."""
     b = BOWL
     body = spec.worldbody.add_body(name="bowl", pos=BOWL_PARK.tolist())
+    for name, (rgb, specular, shininess, speckle, _) in BOWL_GLAZE.items():
+        mat = spec.add_material(name=f"glaze_{name}", specular=specular, shininess=shininess,
+                                reflectance=0.1 if name == "black" else 0.0)
+        if speckle:  # fine dark specks, as on the real glaze
+            spec.add_texture(name=f"glaze_{name}", type=mujoco.mjtTexture.mjTEXTURE_2D,
+                             builtin=mujoco.mjtBuiltin.mjBUILTIN_FLAT, mark=mujoco.mjtMark.mjMARK_RANDOM,
+                             random=speckle, rgb1=list(rgb), rgb2=list(rgb),
+                             markrgb=[0.25, 0.25, 0.28], width=256, height=256)
+            mat.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = f"glaze_{name}"
+            mat.texrepeat = [2, 2]
+        else:
+            mat.rgba = [*rgb, 1]
+    black = "glaze_black"
+    paint = dict(contype=0, conaffinity=0, mass=0, density=0)
     r_mid = b["outer_radius"] - b["wall"] / 2
+    r_in = b["outer_radius"] - b["wall"]
     body.add_geom(name="bowl_base", type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[b["outer_radius"], b["base"] / 2, 0],
-                  pos=[0, 0, b["base"] / 2], rgba=b["rgba"], friction=[1.0, 0.01, 0.001])
+                  pos=[0, 0, b["base"] / 2], material=black, friction=[1.0, 0.01, 0.001])
+    # Inside floor: 3 mm strips across u, each as long as the chord through the middle of the wall, so their ends
+    # hide inside the wall. Tops sit 0.2 mm above the collision floor.
+    strip = 0.003
+    for i, u0 in enumerate(np.arange(-r_mid, r_mid, strip)):
+        uc = min(u0 + strip / 2, r_mid - 1e-4)
+        half_len = np.sqrt(max(r_mid**2 - uc**2, 0.0))
+        if half_len < 1e-3:
+            continue
+        body.add_geom(name=f"bowl_floor{i}", type=mujoco.mjtGeom.mjGEOM_BOX, size=[strip / 2 * 1.02, half_len, 0.0004],
+                      pos=[uc, 0, b["base"] - 0.0002], material=f"glaze_{_glaze(uc / r_in)}", **paint)
     n = b["segments"]
     seg_half = np.pi * b["outer_radius"] / n * 1.05  # slight overlap so blocks can't slip between segments
     for k in range(n):
         a = 2 * np.pi * k / n
         q = np.zeros(4)
         mujoco.mju_axisAngle2Quat(q, [0, 0, 1], a)
+        c, s_ = np.cos(a), np.sin(a)
         body.add_geom(name=f"bowl_wall{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
                       size=[b["wall"] / 2, seg_half, b["height"] / 2],
-                      pos=[r_mid * np.cos(a), r_mid * np.sin(a), b["height"] / 2], quat=q.tolist(),
-                      rgba=b["rgba"], friction=[1.0, 0.01, 0.001])
+                      pos=[r_mid * c, r_mid * s_, b["height"] / 2], quat=q.tolist(),
+                      material=black, friction=[1.0, 0.01, 0.001])
+        glaze = _glaze(c)
+        inner_half = np.pi * r_in / n * 1.05
+        body.add_geom(name=f"bowl_inner{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
+                      size=[0.0004, inner_half, (b["height"] - b["base"]) / 2 - 0.001],
+                      pos=[(r_in - 0.0003) * c, (r_in - 0.0003) * s_, (b["height"] + b["base"]) / 2 - 0.001],
+                      quat=q.tolist(), material=f"glaze_{glaze}", **paint)
+        if glaze == "white":  # the rim is white on the white side
+            body.add_geom(name=f"bowl_rim{k}", type=mujoco.mjtGeom.mjGEOM_BOX,
+                          size=[b["wall"] / 2, seg_half, 0.0004], pos=[r_mid * c, r_mid * s_, b["height"] + 0.0002],
+                          quat=q.tolist(), material="glaze_white", **paint)
 
 
 def _add_v3_objects(spec) -> None:
@@ -483,6 +533,10 @@ class PickWorld:
         else:
             target = chosen[int(rng.integers(n_objects))]
             prompt = template.format(obj=_describe(target, rng, with_shape=category == "color_shape", nouns=self.nouns))
+        if self._bowl is not None:  # glaze faces any way; drawn last so the layout and prompt streams are unchanged
+            yaw = rng.uniform(-np.pi, np.pi)
+            m.body_quat[self._bowl] = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
+            mujoco.mj_forward(m, d)
         return Episode(chosen, target, prompt, category, heldout, self.task, bowl_xy)
 
     def _bowl_touched(self) -> bool:
