@@ -7,7 +7,7 @@
 
 Viewer keys (MuJoCo's own, plus ours): space = skip to the next episode, P = pause/resume, [ / ] = cycle cameras
 (free view, scene_cam = the real scene camera, gripper_cam = the wrist camera), double-click = select a body.
-The terminal prints each prompt, the expert's phases, and success. --seed 1000 shows the sim eval layouts.
+The terminal prints each prompt, the expert's phases, and success. --eval --seed 1000 shows the sim eval layouts.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import mujoco
 import numpy as np
 
 from sim.expert2 import PlaceExpert
-from sim.pickworld import SCENE_CAM, PickWorld
+from sim.pickworld import EVAL_STREAM, SCENE_CAM, PickWorld
 from sim.record import FPS, make_renderer, render
 
 
@@ -65,7 +65,7 @@ def run_viewer(args):
     with mujoco.viewer.launch_passive(m, d, key_callback=on_key) as viewer:
         i = 0
         while viewer.is_running():
-            rng = np.random.default_rng([args.seed, i])
+            rng = np.random.default_rng([EVAL_STREAM, args.seed, i, 0] if args.eval else [args.seed, i])
             ep = world.reset(rng)
             i += 1
             print(f"\n[{i}] \"{ep.prompt}\"  target {ep.target.name}")
@@ -142,7 +142,7 @@ def run_video(args):
 
         client = PolicyClient(args.policy)
     for i in range(args.episodes):
-        rng = np.random.default_rng([args.seed, i])
+        rng = np.random.default_rng([EVAL_STREAM, args.seed, i, 0] if args.eval else [args.seed, i])
         ep = world.reset(rng)
         acts = policy_actions(world, ep, client, renderer) if client else expert_actions(world, ep, rng, args.noise)
         try:
@@ -167,7 +167,8 @@ def run_video(args):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--policy", default=None, help="served policy wss://... (default: the scripted expert)")
-    ap.add_argument("--seed", type=int, default=0, help="layout seed stream (1000 = the sim eval layouts)")
+    ap.add_argument("--seed", type=int, default=0, help="layout seed (with --eval, 1000 = the sim eval layouts)")
+    ap.add_argument("--eval", action="store_true", help="draw layouts from the eval RNG stream (as sim.eval_policy)")
     ap.add_argument("--noise", type=float, default=0.0, help="expert DART noise, as in recording (0.04 max)")
     ap.add_argument("--slow", type=float, default=1.0, help="playback slowdown (2 = half speed)")
     ap.add_argument("--video", type=Path, default=None, help="render to an mp4 instead of opening the viewer")

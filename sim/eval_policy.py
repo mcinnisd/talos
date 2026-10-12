@@ -45,7 +45,7 @@ import numpy as np
 
 from sim import expert
 from sim import tabletop as T
-from sim.pickworld import PickWorld
+from sim.pickworld import EVAL_STREAM, PickWorld
 from sim.chunk_executor import MODES, ChunkExecutor, LatencyModel, SimulatedLink, request_period, smoothness
 from sim.policy_client import PolicyClient
 from sim.record import FPS, IMAGE_SIZE, make_renderer, render
@@ -187,7 +187,18 @@ def main_v2(args) -> None:
     print("server:", client.metadata)
     results = []
     for i in range(args.episodes):
-        ep = world.reset(np.random.default_rng([args.seed, i]), heldout=i % 4 == 0)
+        if args.world == "v3":  # own RNG stream (never a recording layout); retry the rare layout that can't fit
+            ep = None
+            for retry in range(10):
+                try:
+                    ep = world.reset(np.random.default_rng([EVAL_STREAM, args.seed, i, retry]), heldout=i % 4 == 0)
+                    break
+                except RuntimeError:
+                    continue
+            if ep is None:
+                raise RuntimeError(f"eval layout {i} never fit")
+        else:
+            ep = world.reset(np.random.default_rng([args.seed, i]), heldout=i % 4 == 0)
         frames = None
         if args.save_frames:
             frames = args.save_frames / f"ep{i:03d}"

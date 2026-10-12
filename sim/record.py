@@ -39,7 +39,7 @@ from sim import expert
 from sim import tabletop as T
 from sim import expert2
 from sim.expert2 import PickExpert, PlaceExpert
-from sim.pickworld import PickWorld
+from sim.pickworld import RECORD_STREAM, PickWorld
 
 FPS = 10
 V3_RENDER_SCALE = 2  # v3: render 448 px and area-downsample to 224, like real 480 px frames shrunk to 224
@@ -92,11 +92,23 @@ def record_episode(model, data, renderer, rng) -> dict | None:
     return out
 
 
+def _git_sha() -> str:
+    import subprocess
+
+    try:
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        dirty = subprocess.run(["git", "status", "--porcelain", "sim"], capture_output=True, text=True).stdout.strip()
+        return sha + ("-dirty" if dirty else "")
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
+
 def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: float = 0.0) -> dict | None:
     try:
         ep = world.reset(rng)
     except RuntimeError:  # layout didn't fit
         return None
+    layout = world.snapshot(ep)
     Expert = PlaceExpert if ep.task == "place" else PickExpert
     sigma = float(rng.uniform(0, noise))
     m, d = world.model, world.data
@@ -119,6 +131,7 @@ def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: flo
     if not world.success(ep):
         return None
     out = {k: np.stack(v) for k, v in frames.items()}
+    out.update({f"layout_{k}": v for k, v in layout.items()})
     out.update(task=np.array(ep.prompt), category=np.array(ep.category), target=np.array(ep.target.name),
                target_half=ep.target.half.astype(np.float32), noise=np.float32(sigma))
     return out
@@ -134,7 +147,10 @@ def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0
     renderer = make_renderer(world)
     kept = tried = 0
     while kept < episodes:
-        ep = record_episode_v2(world, renderer, np.random.default_rng([seed, worker, tried]), noise, offset)
+        ids = [seed, worker, tried] if world_version != "v3" else [RECORD_STREAM, seed, worker, tried]
+        ep = record_episode_v2(world, renderer, np.random.default_rng(ids), noise, offset)
+        if ep is not None:
+            ep["rng_ids"] = np.array(ids)
         tried += 1
         if ep is None:
             continue
@@ -176,7 +192,8 @@ def main() -> None:
         meta = {"fps": FPS, "image_size": IMAGE_SIZE, "episodes": kept, "tried": tried, "seed": args.seed,
                 "world": f"sim/pickworld.py ({args.world})", "task": args.task,
                 "render_scale": V3_RENDER_SCALE if args.world == "v3" else 1, "expert": "sim/expert2.py", "noise_max": args.noise,
-                "offset_max": args.offset, "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
+                "offset_max": args.offset, "git_sha": _git_sha(),
+                "rng": "v3: episode stream [RECORD_STREAM, seed, worker, try] (stored per episode as rng_ids)", "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
                 "state": "joint angles (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
                 "actions": "clean expert joint-position targets (rad, absolute), same order; executed = actions + "
                            "DART noise on the arm joints"}

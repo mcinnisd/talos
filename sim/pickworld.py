@@ -62,6 +62,9 @@ V3_HALF = {  # nominal box half-extents (x along the length, y across the jaws, 
 # The real gripper servo (STS3215, 7.4 V, ~1.9 N m stall) runs with LeRobot's 50 % torque limit, so ~1 N m
 # (upstream model: 3.35 N m). Jaw contacts use the blocks' stiff solref so the jaws don't sink 4-7 mm in.
 V3_FRICTION = 0.5
+# v3 RNG streams: recording draws layouts from [RECORD_STREAM, seed, worker, try], evals from
+# [EVAL_STREAM, seed, episode, retry], so no recorded layout can ever be an eval layout, whatever the seeds.
+RECORD_STREAM, EVAL_STREAM = 7001, 7002
 V3_GRIP_TORQUE = 1.0
 V3_SIZE_JITTER = 0.04  # +-4 %: the real blocks are uniform; a little variation for robustness
 V3_NOUNS = {"cube": ("cube", "block", "square"), "brick": ("brick", "rectangle", "long block"),
@@ -100,7 +103,7 @@ V3_TABLE_RGB = ((0.34, 0.33, 0.30), (0.31, 0.30, 0.27))  # two close tones (the 
 # One "colour temperature" draw per episode, interpolating cool daylight -> warm lamp, applied to the table
 # tint and the light colour together (independent channels gave pink and green tables).
 V3_COOL, V3_WARM = np.array([0.95, 1.0, 1.04]), np.array([1.12, 0.98, 0.82])
-V3_LIGHT = {"intensity": (0.45, 0.8), "ambient": (0.0, 0.08)}
+V3_LIGHT = {"intensity": (0.45, 0.8), "ambient": (0.0, 0.08), "elevation_deg": (40, 90), "headlight": (0.25, 0.6)}
 V3_CAM_JITTER = (0.03, 3.0)  # scene camera: +-3 cm per axis, up to 3 deg; covers calibration error
 V3_VISIBLE_MARGIN = 0.04  # every part of each object and the bowl spawns at least this far inside the square crop
 
@@ -165,6 +168,18 @@ SPATIAL = {  # phrase -> how to choose the target among the scene's objects
     "closest to you": lambda xy: int(np.argmin(np.linalg.norm(xy, axis=1))),
     "farthest from you": lambda xy: int(np.argmax(np.linalg.norm(xy, axis=1))),
 }
+SPATIAL_MARGIN = 0.04  # m: the target must beat the runner-up by this much, so a spatial prompt is never a coin flip
+
+
+def spatial_gap(phrase: str, xy: np.ndarray) -> float:
+    """How clearly `phrase` picks its object: the gap (m) between it and the nearest competitor."""
+    v = np.sort(xy[:, 1] if phrase in ("on your left", "on your right", "in the middle")
+                else np.linalg.norm(xy, axis=1))
+    if phrase in ("on your left", "farthest from you"):
+        return float(v[-1] - v[-2])
+    if phrase in ("on your right", "closest to you"):
+        return float(v[1] - v[0])
+    return float(min(v[1] - v[0], v[2] - v[1]))  # in the middle
 
 
 @dataclass
@@ -509,6 +524,11 @@ class PickWorld:
             m.light_diffuse[:] = self._light_diffuse0 * rng.uniform(*L["intensity"]) * tint
             m.light_ambient[:] = rng.uniform(*L["ambient"])
             m.mat_rgba[self._wood, :3] = self._wood_rgba0[:3] * tint * rng.uniform(0.9, 1.1)
+            # Main light from a random side, 40-90 deg up (window, lamp, ceiling), so shadows fall any way; the
+            # camera-fixed headlight (no real counterpart) varies as a weaker fill.
+            el, az = np.radians(rng.uniform(*L["elevation_deg"])), rng.uniform(-np.pi, np.pi)
+            m.light_dir[0] = [-np.cos(el) * np.cos(az), -np.cos(el) * np.sin(az), -np.sin(el)]
+            m.vis.headlight.diffuse[:] = rng.uniform(*L["headlight"])
         else:
             m.light_diffuse[:] = self._light_diffuse0 * rng.uniform(0.7, 1.2)
         m.light_pos[:] = self._light_pos0 + rng.uniform(-0.3, 0.3, self._light_pos0.shape)
@@ -582,8 +602,12 @@ class PickWorld:
             templates = HELDOUT_TEMPLATES if heldout else TRAIN_TEMPLATES
         template = str(rng.choice(templates))
         if category == "spatial":
-            phrase = str(rng.choice(list(SPATIAL)))
             xy = np.array([self.object_pose(o)[0][:2] for o in chosen])
+            clear = [p for p in SPATIAL if self.version != "v3" or spatial_gap(p, xy) >= SPATIAL_MARGIN]
+            if not clear:  # no unambiguous spatial description of this layout: describe by colour instead
+                category = "color"
+        if category == "spatial":
+            phrase = str(rng.choice(clear))
             target = chosen[SPATIAL[phrase](xy)]
             noun = str(rng.choice(("object", "one", "thing")))
             prompt = template.format(obj=f"{noun} {phrase}")
@@ -595,6 +619,16 @@ class PickWorld:
             m.body_quat[self._bowl] = [np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)]
             mujoco.mj_forward(m, d)
         return Episode(chosen, target, prompt, category, heldout, self.task, bowl_xy)
+
+    def snapshot(self, ep: Episode) -> dict:
+        """The episode's starting layout, for the record: bowl, objects, camera jitter, light, arm start pose."""
+        m, d = self.model, self.data
+        return {"bowl_xy": np.asarray(ep.bowl_xy if ep.bowl_xy is not None else [np.nan, np.nan], np.float32),
+                "bowl_quat": m.body_quat[self._bowl].astype(np.float32) if self._bowl is not None else np.zeros(4, np.float32),
+                "objects": np.array([o.name for o in ep.objects]),
+                "object_qpos": np.stack([d.qpos[o.qadr: o.qadr + 7] for o in ep.objects]).astype(np.float32),
+                "cam_pos": m.cam_pos[self._cam].astype(np.float32), "cam_quat": m.cam_quat[self._cam].astype(np.float32),
+                "light_dir": m.light_dir[0].astype(np.float32), "start_qpos": d.qpos[:6].astype(np.float32)}
 
     def _arm_hides(self, bowl_xy, chosen, positions, size: int = 128) -> bool:
         """Does the arm, in its start pose, cover any part of the bowl or a block in the scene camera?"""
