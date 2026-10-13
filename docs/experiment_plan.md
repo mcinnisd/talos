@@ -151,3 +151,21 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   matching real 480 px frames shrunk to 224; (3) the real recorder now issues spatial prompts ("the one on your
   left") with the same 35/35/30 colour / colour+shape / spatial mix as the sim, so REAL sees every prompt type the
   test set uses. A pre-review sim recording (1000 eps) was set aside unused (sim_runs/v3_place_prereview).
+- 2026-10-13 (before any v5 model trains; v5 design doc: https://claude.ai/code/artifact/d72d86df-b530-4207-b6f2-b5efdcb5bcab).
+  The 2026-10-12 SIM run on the pre-fix recording is a **practice run**, not the SIM model (28/91 sim on the
+  old world at step 3999). Decisions frozen by David:
+  1. Prompts: colour 40 % / colour + shape 30 % / position 30 %; position only when the target beats the
+     runner-up by 4 cm; shape never alone. Evals report success and wrong-object rate per prompt type; drop
+     position prompts before the final runs if they pollute.
+  2. ~15 % of sim episodes are retries (deliberate failed grasp, reopen, re-approach).
+  3. DART noise kept through the descent; near-grasp offsets up to 3 cm.
+  4. Expert phase durations vary ±25 %, slower final descent and close (episodes no longer all 10.8 s).
+  5. Start pose = the real arm's rest pose after recalibration, ±0.15 rad.
+  6. Steps: more than 4000, same for all three models, chosen from a held-out validation-loss curve; full
+     training-loss log saved to the volume.
+  7. Compute: the three final models train on RunPod (A40, ~$20 total); Modal credits for evals. Only after
+     the sim is finalized, validated and the real demos are recorded.
+  8. Each model reported at its final step; 1000-step checkpoints as learning curves.
+  Sim fixes already in (branch v3-place): tapered bowl with glaze, everything in the scene camera and not
+  under the arm, expert reach over the bowl, grip friction 0.5 / 1 N·m / stiff jaw contact, light
+  direction, disjoint record/eval RNG streams, per-episode layout + git SHA.
