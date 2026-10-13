@@ -1,0 +1,78 @@
+ep   0 'stash the one on your right in the bowl'    green_triangle   success=False miss         steps=150 latency=417 ms
+ep   1 'put the yellow one in the bowl'             yellow_triangle  success=False miss         steps=150 latency=429 ms
+ep   2 'place the one in the middle in the bowl'    yellow_cube      success=False miss         steps=150 latency=441 ms
+ep   3 'place the yellow thing in the bowl'         yellow_cube      success=False miss         steps=150 latency=448 ms
+ep   4 'stash the red object in the bowl'           red_triangle     success=False miss         steps=150 latency=415 ms
+ep   5 'place the yellow triangle into the bowl please' yellow_triangle  success=False failed_grasp steps=150 latency=424 ms
+ep   6 'place the yellow brick into the bowl please' yellow_brick     success=False failed_grasp steps=150 latency=428 ms
+ep   7 'put the green cube in the bowl'             green_cube       success=False miss         steps=150 latency=431 ms
+ep   8 'stash the one closest to you in the bowl'   red_triangle     success=False failed_grasp steps=150 latency=431 ms
+ep   9 'put the blue thing into the bowl'           blue_cube        success=True               steps=140 latency=414 ms
+ep  10 'place the one closest to you into the bowl please' yellow_brick     success=False miss         steps=150 latency=387 ms
+ep  11 'put the thing closest to you into the bowl' green_cube       success=False miss         steps=150 latency=411 ms
+ep  12 'would you mind putting the green thing in the bowl' green_brick      success=False failed_grasp steps=150 latency=371 ms
+ep  13 'please put the yellow square in the bowl'   yellow_cube      success=False miss         steps=150 latency=370 ms
+ep  14 'the object closest to you goes in the bowl' yellow_cube      success=False miss         steps=150 latency=368 ms
+ep  15 'put the blue triangle into the bowl'        blue_triangle    success=False failed_grasp steps=150 latency=420 ms
+ep  16 'drop the one closest to you into the dish'  yellow_cube      success=False miss         steps=150 latency=404 ms
+ep  17 'put the red block into the bowl'            red_cube         success=False miss         steps=150 latency=418 ms
+ep  18 'place the green square into the bowl please' green_cube       success=False failed_grasp steps=150 latency=416 ms
+ep  19 'can you put the yellow rectangle in the bowl' yellow_brick     success=False miss         steps=150 latency=408 ms
+ep  20 'stash the yellow cube in the bowl'          yellow_cube      success=False failed_grasp steps=150 latency=417 ms
+ep  21 'put the one in the middle in the bowl'      green_triangle   success=False miss         steps=150 latency=390 ms
+ep  22 'pick up the blue thing and put it in the bowl' blue_cube        success=False failed_grasp steps=150 latency=394 ms
+ep  23 'the thing in the middle goes in the bowl'   yellow_cube      success=False miss         steps=150 latency=365 ms
+ep  24 'stash the yellow cube in the bowl'          yellow_cube      success=False failed_grasp steps=150 latency=405 ms
+ep  25 'move the green block into the bowl'         green_cube       success=False failed_grasp steps=150 latency=424 ms
+ep  26 'put the green rectangle in the bowl'        green_brick      success=False failed_grasp steps=150 latency=422 ms
+ep  27 'place the green square in the bowl'         green_cube       success=False miss         steps=150 latency=415 ms
+ep  28 'would you mind putting the object on your left in the bowl' blue_brick       success=False miss         steps=150 latency=411 ms
+ep  29 'the yellow cube goes in the bowl'           yellow_cube      success=False failed_grasp steps=150 latency=420 ms
+ep  30 'toss the one in the middle in the bowl'     red_brick        success=False miss         steps=150 latency=406 ms
+ep  31 'toss the thing farthest from you in the bowl' red_brick        success=False miss         steps=150 latency=392 ms
+ep  32 'load the green triangle into the bowl'      green_triangle   success=False missed_bowl  steps=150 latency=414 ms
+ep  33 'get the red brick into the bowl'            red_brick        success=False failed_grasp steps=150 latency=417 ms
+ep  34 'place the green triangle block into the bowl please' green_triangle   success=False miss         steps=150 latency=406 ms
+ep  35 'can you put the thing closest to you in the bowl' blue_triangle    success=False miss         steps=150 latency=413 ms
+ep  36 'drop the blue rectangle into the dish'      blue_brick       success=False failed_grasp steps=150 latency=414 ms
+ep  37 'please put the one on your left in the bowl' blue_brick       success=False miss         steps=150 latency=409 ms
+ep  38 'put the object on your right in the bowl'   red_brick        success=False miss         steps=150 latency=412 ms
+ep  39 'can you put the green long block in the bowl' green_brick      success=False missed_bowl  steps=150 latency=432 ms
+ep  40 'stash the yellow square in the bowl'        yellow_cube      success=False failed_grasp steps=150 latency=423 ms
+ep  41 'the yellow thing goes in the bowl'          yellow_brick     success=False failed_grasp steps=150 latency=426 ms
+ep  42 'drop the blue cube in the bowl'             blue_cube        success=False failed_grasp steps=150 latency=432 ms
+ep  43 'drop the thing on your right in the bowl'   yellow_cube      success=False miss         steps=150 latency=429 ms
+ep  44 'load the thing on your right into the bowl' red_triangle     success=False miss         steps=150 latency=518 ms
+ep  45 'place the yellow cube in the bowl'          yellow_cube      success=False failed_grasp steps=150 latency=503 ms
+ep  46 'pick up the yellow block and put it in the bowl' yellow_cube      success=False failed_grasp steps=150 latency=414 ms
+ep  47 'please put the thing farthest from you in the bowl' blue_brick       success=False miss         steps=150 latency=413 ms
+ep  48 'would you mind putting the object on your right in the bowl' red_triangle     success=False miss         steps=150 latency=413 ms
+ep  49 'get the yellow one into the bowl'           yellow_brick     success=False miss         steps=150 latency=414 ms
+ep  50 'drop the object closest to you in the bowl' green_brick      success=True               steps=106 latency=421 ms
+ep  51 'place the one on your left in the bowl'     green_triangle   success=False failed_grasp steps=150 latency=426 ms
+ep  52 'stash the red triangle in the bowl'         red_triangle     success=False miss         steps=150 latency=418 ms
+ep  53 'get the green cube into the bowl'           green_cube       success=False failed_grasp steps=150 latency=426 ms
+ep  54 'put the object closest to you in the bowl'  blue_cube        success=False miss         steps=150 latency=417 ms
+ep  55 'move the yellow block into the bowl'        yellow_cube      success=False failed_grasp steps=150 latency=428 ms
+ep  56 'load the one closest to you into the bowl'  green_cube       success=False miss         steps=150 latency=417 ms
+ep  57 'drop the red one in the bowl'               red_triangle     success=False miss         steps=150 latency=418 ms
+ep  58 'drop the red thing in the bowl'             red_brick        success=False failed_grasp steps=150 latency=428 ms
+ep  59 'can you put the object on your left in the bowl' green_brick      success=False failed_grasp steps=150 latency=428 ms
+ep  60 'load the thing farthest from you into the bowl' blue_cube        success=False miss         steps=150 latency=417 ms
+ep  61 'drop the object in the middle in the bowl'  blue_brick       success=False miss         steps=150 latency=431 ms
+ep  62 'can you put the green object in the bowl'   green_cube       success=False miss         steps=150 latency=439 ms
+ep  63 'move the green block into the bowl'         green_cube       success=False failed_grasp steps=150 latency=428 ms
+ep  64 'load the green roof into the bowl'          green_triangle   success=False miss         steps=150 latency=415 ms
+ep  65 'place the red triangle into the bowl please' red_triangle     success=False failed_grasp steps=150 latency=426 ms
+ep  66 'put the blue one into the bowl'             blue_triangle    success=False failed_grasp steps=150 latency=421 ms
+ep  67 'please put the yellow block in the bowl'    yellow_cube      success=False failed_grasp steps=150 latency=423 ms
+ep  68 'would you mind putting the one on your left in the bowl' yellow_brick     success=False miss         steps=150 latency=419 ms
+ep  69 'please put the yellow block in the bowl'    yellow_cube      success=False miss         steps=150 latency=418 ms
+ep  70 'place the thing farthest from you into the bowl please' red_brick        success=False failed_grasp steps=150 latency=422 ms
+ep  71 'put the yellow triangle into the bowl'      yellow_triangle  success=False failed_grasp steps=150 latency=424 ms
+ep  72 'would you mind putting the yellow block in the bowl' yellow_cube      success=False miss         steps=150 latency=413 ms
+ep  73 'get the yellow rectangle into the bowl'     yellow_brick     success=False miss         steps=150 latency=420 ms
+ep  74 'place the blue brick in the bowl'           blue_brick       success=False failed_grasp steps=150 latency=450 ms
+ep  75 'put the blue one into the bowl'             blue_triangle    success=False failed_grasp steps=150 latency=429 ms
+ep  76 'drop the yellow rectangle into the dish'    yellow_brick     success=False failed_grasp steps=150 latency=429 ms
+ep  77 'put the green triangle block into the bowl' green_triangle   success=True               steps=120 latency=376 ms

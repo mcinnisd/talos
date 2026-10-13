@@ -36,6 +36,8 @@ REPO_IDS = {  # LeRobot dataset per recording: v1 = 3 cubes (sim/tabletop.py), v
     "v3sim": "talos/so101_place_v3_sim",    # SIM: sim/pickworld.py v3 place episodes
     "v3real": "talos/so101_place_v3_real",  # REAL: converted teleop episodes
     "v3mix": "talos/so101_place_v3_mix",    # SIM+REAL: both, real episodes repeated for a ~70/30 real/sim mix
+    "v5sim": "talos/so101_place_v5_sim",    # v5 SIM training episodes (retries, pacing, fixed world)
+    "v5sim_val": "talos/so101_place_v5_sim_val",  # held-out v5 episodes: validation loss only, never trained on
 }
 ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
 DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute

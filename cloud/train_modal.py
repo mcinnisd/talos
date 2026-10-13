@@ -42,6 +42,7 @@ image = (
     )
     .env({"HF_LEROBOT_HOME": f"{DATA}/lerobot", "PYTHONPATH": "/talos"})
     .add_local_file("cloud/so101_policy.py", "/talos/so101_policy.py")
+    .add_local_file("cloud/train_val.py", "/talos/train_val.py")
 )
 
 app = modal.App("talos-so101", image=image)
@@ -131,7 +132,9 @@ def norm_stats(exp_name: str = "v1", dataset: str = "v1") -> dict:
 
 @app.function(gpu="L40S", cpu=8, memory=32768, volumes=VOLUMES, timeout=60 * 60 * 12)
 def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwrite: bool = False, resume: bool = False,
-          num_workers: int = 8, dataset: str = "v1", init_from: str = ""):
+          num_workers: int = 8, dataset: str = "v1", init_from: str = "", val_dataset: str = "",
+          val_interval: int = 500):
+    """openpi training; with `val_dataset`, cloud/train_val.py's loop (validation loss + metrics.jsonl)."""
     import dataclasses
     import importlib.util
     import threading
@@ -157,22 +160,31 @@ def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwri
 
     threading.Thread(target=committer, daemon=True).start()
     try:
-        train_mod.main(config)
+        if val_dataset:
+            import train_val
+
+            vcfg = train_val.val_config(config, P.REPO_IDS[val_dataset], P.REPO_IDS[dataset])
+            train_val.main(config, vcfg, val_interval=val_interval, openpi_root="/openpi")
+        else:
+            train_mod.main(config)
     finally:
         stop.set()
         data_vol.commit()
 
 
 @app.function(volumes=VOLUMES, timeout=60 * 60 * 20, cpu=1)
-def pipeline(raw: str, dataset: str, exp_name: str, steps: int = 4000, skip_convert: bool = False) -> str:
+def pipeline(raw: str, dataset: str, exp_name: str, steps: int = 4000, skip_convert: bool = False,
+             val_raw: str = "", val_dataset: str = "") -> str:
     """convert -> norm_stats -> train in one detached app, so nothing waits on the laptop.
 
         modal run --detach cloud/train_modal.py::pipeline --raw raw/sim_place_v3 --dataset v3sim --exp-name sim
     """
     if not skip_convert:
         print(convert.remote(raw=raw, dataset=dataset), flush=True)
+        if val_raw:
+            print(convert.remote(raw=val_raw, dataset=val_dataset), flush=True)
     print(norm_stats.remote(exp_name=exp_name, dataset=dataset), flush=True)
-    train.remote(exp_name=exp_name, steps=steps, dataset=dataset)
+    train.remote(exp_name=exp_name, steps=steps, dataset=dataset, val_dataset=val_dataset)
     return f"{exp_name}: trained {steps} steps on {dataset}"
 
 
