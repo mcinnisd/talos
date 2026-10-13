@@ -57,7 +57,15 @@ OPEN_MARGIN = 0.45  # rad beyond first contact when opening
 GRIP_OPEN_MAX = 1.6
 PHASES = (("reach", 2.0), ("descend", 1.0), ("close", 0.6), ("lift", 1.5), ("hold", 0.5))
 CORRECT_TIME = 0.6  # s, only with offset > 0: from the perturbed descent end to the grasp pose
-NOISY_PHASES = ("reach", "descend", "lift")  # keep the close itself clean; descend tapers to zero
+NOISY_PHASES = ("reach", "descend", "descend_miss", "realign", "lift")  # the close itself stays clean
+# v5 (David, 2026-10-13). Pacing: each phase lasts its base time x U(1 - pace, 1 + pace), and the final descent and
+# close are slower (more frames where precision matters). Descent noise tapers to this floor instead of zero.
+# Retries: the descent ends beside the block, the jaws close on nothing, then reopen, rise and grasp properly.
+SLOW_PHASES = {"descend": 1.4, "close": 1.3}
+DESCEND_NOISE_FLOOR = 0.35
+RETRY_PHASES = (("descend_miss", 1.2), ("close_miss", 0.6), ("reopen", 0.6), ("realign", 1.0))
+RETRY_RISE = 0.03  # m the gripper rises after the empty close
+RETRY_MISS = (0.015, 0.03)  # m beyond the block's edge the missed descent ends
 
 
 def grasp_frame(yaw: float) -> np.ndarray:
@@ -77,10 +85,13 @@ def site_target(center: np.ndarray, R: np.ndarray, half_width: float) -> np.ndar
 
 
 class PickExpert:
-    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8, offset: float = 0.0):
+    def __init__(self, world: PickWorld, rng, noise: float = 0.0, noise_corr: float = 0.8, offset: float = 0.0,
+                 pace: float = 0.0, retry: bool = False):
         self.w, self.rng = world, rng
         self.noise, self.corr = noise, noise_corr
         self.offset = offset  # max near-grasp error (m) the executed descent ends with; 0 = none
+        self.pace = pace  # v5: phase-duration jitter (0.25 = +-25 %) plus slower descent/close; 0 = v2/v3 timing
+        self.retry = retry  # v5: this episode misses its first grasp on purpose and recovers
         m = world.model
         jaw_body = m.body("moving_jaw_so101_v1").id
         self.jaw_geoms = [g for g in range(m.ngeom) if m.geom_bodyid[g] == jaw_body and m.geom_contype[g]]
@@ -177,6 +188,27 @@ class PickExpert:
             off[2] = max(off[2], top + 0.003 + FINGERTIP_BELOW_SITE - p_grasp[2])
         return off
 
+    def _duration(self, phase: str, base: float) -> float:
+        if not self.pace:
+            return base
+        return base * SLOW_PHASES.get(phase, 1.0) * self.rng.uniform(1 - self.pace, 1 + self.pace)
+
+    def _miss_offset(self, obj: Obj, R: np.ndarray) -> np.ndarray | None:
+        """Sideways offset (m) that puts the open jaws clear beside the block, along the grasp frame's y axis
+        (across the closing direction), or None if no side is clear of other objects and the bowl."""
+        center, yaw = self.w.object_pose(obj)
+        side = R[:, 1] * np.array([1, 1, 0])
+        side /= np.linalg.norm(side)
+        reach = max(abs(np.cos(yaw) * side[0] + np.sin(yaw) * side[1]) * obj.half[0],
+                    abs(-np.sin(yaw) * side[0] + np.cos(yaw) * side[1]) * obj.half[1])
+        for sign in self.rng.permutation([-1, 1]):
+            off = sign * side * (reach + 0.02 + self.rng.uniform(*RETRY_MISS))
+            xy = center[:2] + off[:2]
+            others = [o for o in self.w.objects.values() if o is not obj and self.w.object_pose(o)[0][2] < 0.5]
+            if all(np.linalg.norm(xy - self.w.object_pose(o)[0][:2]) > 0.06 for o in others):
+                return off
+        return None
+
     def _near_bowl(self, qs, ep: Episode, margin: float = 0.01) -> bool:
         """Does the gripper come within `margin` of the bowl's collision shape anywhere along joints qs?"""
         if ep.bowl_xy is None:
@@ -237,15 +269,19 @@ class PickExpert:
         n = np.zeros(5)
         sigma = self.noise
         phases = list(PHASES)
-        if self.offset > 0:
+        miss = self._miss_offset(ep.target, R) if self.retry else None
+        if miss is not None:  # the descend after the retry phases is the proper one
+            phases[1:1] = list(RETRY_PHASES)
+        elif self.offset > 0:
             phases.insert([ph for ph, _ in phases].index("descend") + 1, ("correct", CORRECT_TIME))
+        self.retried = miss is not None
 
         for phase, duration in phases:
             # Re-plan from the object's current pose at each boundary.
             center = grasp_point(self.w.object_pose(ep.target)[0], ep.target)
             p_grasp = site_target(center, R, _half_for(ep.target, R, self.w))
             start = label.copy()
-            steps = max(1, int(round(duration * fps)))
+            steps = max(1, int(round(self._duration(phase, duration) * fps)))
             arm_exec = None  # executed arm targets before joint noise, where they differ from the labels
             if phase == "reach":
                 q_grasp, *_ = ik.solve(self.w.model, self.w.data, p_grasp, R, q_grasp)
@@ -257,9 +293,22 @@ class PickExpert:
                 p1 = p_grasp if phase == "descend" else p0 + [0, 0, LIFT_HEIGHT]
                 arm = self._line(p0, p1, R, start[:5], steps)
                 grip = grip_open if phase == "descend" else grip_close
-                if phase == "descend" and self.offset > 0:
+                if phase == "descend" and self.offset > 0 and not self.retried:
                     off = self._draw_offset(ep.target, R, p_grasp)
                     arm_exec = self._line(p0, p_grasp + off, R, start[:5], steps)
+            elif phase == "descend_miss":  # labels head for the grasp; the arm actually ends beside the block
+                p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
+                arm = self._line(p0, p_grasp, R, start[:5], steps)
+                arm_exec = self._line(p0, p_grasp + miss, R, start[:5], steps)
+                grip = grip_open
+            elif phase == "close_miss":  # the jaws close on nothing beside the block
+                arm, arm_exec = [start[:5]] * steps, [q_miss] * steps
+                grip = grip_close
+            elif phase in ("reopen", "realign"):  # honest recovery from where the arm really is: labels = executed
+                p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
+                p1 = p0 + [0, 0, RETRY_RISE] if phase == "reopen" else p_grasp + [0, 0, RETRY_RISE]
+                arm = self._line(p0, p1, R, start[:5], steps)
+                grip = grip_open
             elif phase == "correct":  # labels hold the grasp pose; the arm gets there sideways first, then down
                 p_mid = np.r_[p_grasp[:2], p_grasp[2] + off[2]]
                 side = self._line(p_grasp + off, p_mid, R, q_off, steps // 2)
@@ -272,8 +321,9 @@ class PickExpert:
             for k in range(1, steps + 1):
                 label = np.r_[arm[k - 1], start[5] + min_jerk(k / steps) * (grip - start[5])]
                 if sigma > 0 and phase in NOISY_PHASES:
-                    # Fade the noise out over the descent so the jaws close where planned.
-                    scale = 1 - k / steps if phase == "descend" else 1.0
+                    # Taper the noise over the descent so the jaws close near where planned (v5: not to zero).
+                    floor = DESCEND_NOISE_FLOOR if self.pace else 0.0
+                    scale = max(1 - k / steps, floor) if phase == "descend" else 1.0
                     n = self.corr * n + np.sqrt(1 - self.corr**2) * scale * sigma * self.rng.normal(size=5)
                 else:
                     n *= self.corr
@@ -284,6 +334,10 @@ class PickExpert:
                 yield phase, label.copy(), executed
             if phase == "descend" and arm_exec is not None:
                 q_off = arm_exec[-1]
+            if phase == "descend_miss":
+                q_miss = arm_exec[-1]
+            if phase == "close_miss":  # from here on the labels follow the arm's real pose
+                label[:5] = q_miss
 
 
 def _kin(world: PickWorld, q6: np.ndarray) -> mujoco.MjData:
@@ -351,7 +405,7 @@ class PlaceExpert(PickExpert):
         n = np.zeros(5)
         for phase, duration in PLACE_PHASES:
             start = label.copy()
-            steps = max(1, int(round(duration * fps)))
+            steps = max(1, int(round(self._duration(phase, duration) * fps)))
             if phase in targets:
                 arm = self._soft_line(*targets[phase], R, start[:5], steps)
             else:

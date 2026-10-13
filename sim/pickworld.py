@@ -595,7 +595,8 @@ class PickWorld:
             mujoco.mj_step(m, d)
         d.ctrl[:6] = d.qpos[:6]
 
-        category = category or str(rng.choice(["color", "color_shape", "spatial"], p=[0.35, 0.35, 0.3]))
+        mix = [0.4, 0.3, 0.3] if self.version == "v3" else [0.35, 0.35, 0.3]  # v3/v5: decided 2026-10-13
+        category = category or str(rng.choice(["color", "color_shape", "spatial"], p=mix))
         if self.task == "place":
             templates = PLACE_HELDOUT_TEMPLATES if heldout else PLACE_TRAIN_TEMPLATES
         else:

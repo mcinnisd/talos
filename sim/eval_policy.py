@@ -178,6 +178,10 @@ def summarize_v2(results: list[dict]) -> None:
             groups[r[key]].append(r["success"])
         print(f"  by {key}: " + ", ".join(f"{k}: {sum(v)}/{len(v)}" for k, v in sorted(groups.items(), key=str)))
     print("  failures:", dict(collections.Counter(r["failure"] for r in results if r["failure"])))
+    wrong = collections.defaultdict(list)
+    for r in results:
+        wrong[r["category"]].append(r["failure"] == "wrong_object")
+    print("  wrong object by category: " + ", ".join(f"{k}: {sum(v)}/{len(v)}" for k, v in sorted(wrong.items())))
 
 
 def main_v2(args) -> None:
@@ -204,7 +208,7 @@ def main_v2(args) -> None:
             frames = args.save_frames / f"ep{i:03d}"
             frames.mkdir(parents=True, exist_ok=True)
         r = run_episode_v2(client, world, renderer, ep, execute=args.execute, frames_dir=frames, ensemble=args.ensemble,
-                           max_steps=150 if ep.task == "place" else 90)
+                           max_steps=250 if ep.task == "place" else 90)  # place: 25 s (v5: room for a retry)
         results.append(r)
         print(f"ep {i:3d} {r['prompt']!r:44} {r['target']:16} success={r['success']!s:5} "
               f"{r['failure'] or '':12} steps={r['steps']} latency={r['latency_ms']:.0f} ms", flush=True)

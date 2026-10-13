@@ -192,3 +192,35 @@ def test_place_expert_puts_target_in_bowl(place_world):
             mujoco.mj_step(m, d)
         ok += w.success(ep)
     assert ok >= 4  # the expert places ~85 % of layouts (34/40 on seeds [3, 0..39])
+
+
+def test_place_expert_retry_misses_then_places(place_world):
+    from sim.expert2 import PlaceExpert
+    from sim.pickworld import RECORD_STREAM
+    from sim.record import FPS
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    for i in range(10):
+        rng = np.random.default_rng([RECORD_STREAM, 5, 0, i])
+        try:
+            ep = w.reset(rng)
+        except RuntimeError:
+            continue
+        ex = PlaceExpert(w, rng, pace=0.25, retry=True)
+        z0, phases = w.object_pose(ep.target)[0][2], []
+        for phase, _, executed in ex.run(ep, FPS):
+            if phase == "reopen" and phases[-1] == "close_miss":  # the first close grabbed nothing
+                assert w.object_pose(ep.target)[0][2] < z0 + 0.002
+            phases.append(phase)
+            d.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+        if ex.retried:
+            assert "close_miss" in phases and phases.index("close_miss") < phases.index("close")
+            for _ in range(substeps * 10):
+                mujoco.mj_step(m, d)
+            assert w.success(ep)
+            return
+    raise AssertionError("no retry episode in 10 layouts")

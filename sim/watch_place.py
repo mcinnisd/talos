@@ -36,8 +36,10 @@ def _layout_ids(args, i: int) -> list[int]:
     return [args.seed, i]
 
 
-def expert_actions(world, ep, rng, noise):
-    for phase, label, executed in PlaceExpert(world, rng, noise=noise, offset=0.02 if noise else 0.0).run(ep, FPS):
+def expert_actions(world, ep, rng, noise, pace=0.25, retry=0.15):
+    retry = bool(retry) and rng.uniform() < retry
+    expert = PlaceExpert(world, rng, noise=noise, offset=0.03 if noise else 0.0, pace=pace, retry=retry)
+    for phase, label, executed in expert.run(ep, FPS):
         yield phase, executed
 
 
@@ -82,7 +84,7 @@ def run_viewer(args):
             viewer.sync()
             time.sleep(0.8)
             acts = (policy_actions(world, ep, client, renderer) if client
-                    else expert_actions(world, ep, rng, args.noise))
+                    else expert_actions(world, ep, rng, args.noise, args.pace, args.retry))
             phase_now, held = None, 0
             try:
                 for phase, a in acts:
@@ -154,7 +156,7 @@ def run_video(args):
     for i in range(args.episodes):
         rng = np.random.default_rng(_layout_ids(args, i))
         ep = world.reset(rng)
-        acts = policy_actions(world, ep, client, renderer) if client else expert_actions(world, ep, rng, args.noise)
+        acts = policy_actions(world, ep, client, renderer) if client else expert_actions(world, ep, rng, args.noise, args.pace, args.retry)
         try:
             held = 0
             for _, a in acts:
@@ -182,6 +184,8 @@ def main():
     ap.add_argument("--record", action="store_true",
                     help="the layouts sim.record makes with this --seed (worker 0's tries, in order)")
     ap.add_argument("--noise", type=float, default=0.0, help="expert DART noise, as in recording (0.04 max)")
+    ap.add_argument("--pace", type=float, default=0.25, help="expert phase-duration jitter, as recorded (v5)")
+    ap.add_argument("--retry", type=float, default=0.15, help="fraction of episodes with a deliberate miss + retry")
     ap.add_argument("--slow", type=float, default=1.0, help="playback slowdown (2 = half speed)")
     ap.add_argument("--video", type=Path, default=None, help="render to an mp4 instead of opening the viewer")
     ap.add_argument("--episodes", type=int, default=6, help="with --video")
