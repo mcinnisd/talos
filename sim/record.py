@@ -104,7 +104,7 @@ def _git_sha() -> str:
 
 
 def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: float = 0.0, pace: float = 0.0,
-                      retry: float = 0.0) -> dict | None:
+                      retry: float = 0.0, recovery: float = 0.0) -> dict | None:
     try:
         ep = world.reset(rng)
     except RuntimeError:  # layout didn't fit
@@ -112,12 +112,14 @@ def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: flo
     layout = world.snapshot(ep)
     Expert = PlaceExpert if ep.task == "place" else PickExpert
     sigma = float(rng.uniform(0, noise))
-    want_retry = bool(retry) and rng.uniform() < retry
+    kind = rng.uniform()  # v5 episode type: retry (empty close + regrasp), recovery (off-target + slow fix), normal
+    want_retry = kind < retry
+    want_recover = retry <= kind < retry + recovery
     m, d = world.model, world.data
     substeps = int(round(1 / (FPS * m.opt.timestep)))
     frames = {"image": [], "wrist_image": [], "state": [], "actions": []}
     try:
-        expert = Expert(world, rng, noise=sigma, offset=offset, pace=pace, retry=want_retry)
+        expert = Expert(world, rng, noise=sigma, offset=offset, pace=pace, retry=want_retry, recover=want_recover)
         for _, label, executed in expert.run(ep, FPS):
             for key, cam in (("image", T.SCENE_CAM), ("wrist_image", "gripper_cam")):
                 frames[key].append(render(renderer, d, cam))
@@ -137,13 +139,13 @@ def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: flo
     out.update({f"layout_{k}": v for k, v in layout.items()})
     out.update(task=np.array(ep.prompt), category=np.array(ep.category), target=np.array(ep.target.name),
                target_half=ep.target.half.astype(np.float32), noise=np.float32(sigma),
-               retried=np.bool_(getattr(expert, "retried", False)))
+               retried=np.bool_(getattr(expert, "retried", False)), recovery=np.bool_(getattr(expert, "recovery_started", False)))
     return out
 
 
 def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0,
               offset: float = 0.0, world_version: str = "v2", task: str = "lift", pace: float = 0.0,
-              retry: float = 0.0) -> tuple[int, int]:
+              retry: float = 0.0, recovery: float = 0.0) -> tuple[int, int]:
     """Record `episodes` successful v2 episodes into `out`. Returns (kept, tried).
 
     Each try gets its own RNG stream (seed, worker, try), so any episode can be regenerated.
@@ -153,7 +155,7 @@ def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0
     kept = tried = 0
     while kept < episodes:
         ids = [seed, worker, tried] if world_version != "v3" else [RECORD_STREAM, seed, worker, tried]
-        ep = record_episode_v2(world, renderer, np.random.default_rng(ids), noise, offset, pace, retry)
+        ep = record_episode_v2(world, renderer, np.random.default_rng(ids), noise, offset, pace, retry, recovery)
         if ep is not None:
             ep["rng_ids"] = np.array(ids)
         tried += 1
@@ -179,7 +181,9 @@ def main() -> None:
     parser.add_argument("--pace", type=float, default=0.0, help="v5: phase-duration jitter (0.25 = +-25 %%) and slower "
                         "descent/close; 0 = fixed v2/v3 timing")
     parser.add_argument("--retry", type=float, default=0.0, help="v5: fraction of episodes that miss the first grasp "
-                        "on purpose and recover (0.15)")
+                        "on purpose and regrasp (0.10)")
+    parser.add_argument("--recovery", type=float, default=0.0, help="v5: fraction of episodes whose descent ends "
+                        "2-6 cm off and is corrected slowly, like the real recovery episodes (0.20)")
     parser.add_argument("--world", choices=("v2", "v3"), default="v2",
                         help="with --v2: PickWorld cameras; v3 = the calibrated real cameras")
     parser.add_argument("--task", choices=("lift", "place"), default="lift", help="with --v2: place = into the bowl")
@@ -188,7 +192,7 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     if args.v2:
         counts = [args.episodes // args.workers + (w < args.episodes % args.workers) for w in range(args.workers)]
-        jobs = [(args.out, n, args.seed, args.noise, w, args.offset, args.world, args.task, args.pace, args.retry)
+        jobs = [(args.out, n, args.seed, args.noise, w, args.offset, args.world, args.task, args.pace, args.retry, args.recovery)
                 for w, n in enumerate(counts)]
         if args.workers > 1:
             import multiprocessing
@@ -201,7 +205,7 @@ def main() -> None:
         meta = {"fps": FPS, "image_size": IMAGE_SIZE, "episodes": kept, "tried": tried, "seed": args.seed,
                 "world": f"sim/pickworld.py ({args.world})", "task": args.task,
                 "render_scale": V3_RENDER_SCALE if args.world == "v3" else 1, "expert": "sim/expert2.py", "noise_max": args.noise,
-                "offset_max": args.offset, "pace": args.pace, "retry_fraction": args.retry, "git_sha": _git_sha(),
+                "offset_max": args.offset, "pace": args.pace, "retry_fraction": args.retry, "recovery_fraction": args.recovery, "git_sha": _git_sha(),
                 "rng": "v3: episode stream [RECORD_STREAM, seed, worker, try] (stored per episode as rng_ids)", "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
                 "state": "joint angles (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
                 "actions": "clean expert joint-position targets (rad, absolute), same order; executed = actions + "

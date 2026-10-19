@@ -224,3 +224,37 @@ def test_place_expert_retry_misses_then_places(place_world):
             assert w.success(ep)
             return
     raise AssertionError("no retry episode in 10 layouts")
+
+
+def test_place_expert_recovery_starts_off_target_and_places(place_world):
+    """v5 recovery episodes begin like the real ones: arm near the block, 2-6 cm off, jaws open."""
+    from sim.expert2 import PlaceExpert
+    from sim.pickworld import RECORD_STREAM
+    from sim.record import FPS
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    for i in range(10):
+        rng = np.random.default_rng([RECORD_STREAM, 6, 0, i])
+        try:
+            ep = w.reset(rng)
+        except RuntimeError:
+            continue
+        ex = PlaceExpert(w, rng, pace=0.25, recover=True)
+        first = True
+        for phase, _, executed in ex.run(ep, FPS):
+            if first and ex.recovery_started:
+                site = d.site_xpos[m.site("gripperframe").id]
+                assert np.linalg.norm(site[:2] - w.object_pose(ep.target)[0][:2]) < 0.10
+                assert phase == "idle"
+            first = False
+            d.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+        if ex.recovery_started:
+            for _ in range(substeps * 10):
+                mujoco.mj_step(m, d)
+            assert w.success(ep)
+            return
+    raise AssertionError("no recovery start in 10 layouts")

@@ -36,9 +36,10 @@ def _layout_ids(args, i: int) -> list[int]:
     return [args.seed, i]
 
 
-def expert_actions(world, ep, rng, noise, pace=0.25, retry=0.15):
-    retry = bool(retry) and rng.uniform() < retry
-    expert = PlaceExpert(world, rng, noise=noise, offset=0.03 if noise else 0.0, pace=pace, retry=retry)
+def expert_actions(world, ep, rng, noise, pace=0.25, retry=0.10, recovery=0.20):
+    kind = rng.uniform()  # same split as sim.record: retry, recovery (starts off target), normal
+    expert = PlaceExpert(world, rng, noise=noise, offset=0.01 if noise else 0.0, pace=pace, retry=kind < retry,
+                         recover=retry <= kind < retry + recovery)
     for phase, label, executed in expert.run(ep, FPS):
         yield phase, executed
 
@@ -84,7 +85,7 @@ def run_viewer(args):
             viewer.sync()
             time.sleep(0.8)
             acts = (policy_actions(world, ep, client, renderer) if client
-                    else expert_actions(world, ep, rng, args.noise, args.pace, args.retry))
+                    else expert_actions(world, ep, rng, args.noise, args.pace, args.retry, args.recovery))
             phase_now, held = None, 0
             try:
                 for phase, a in acts:
@@ -156,7 +157,7 @@ def run_video(args):
     for i in range(args.episodes):
         rng = np.random.default_rng(_layout_ids(args, i))
         ep = world.reset(rng)
-        acts = policy_actions(world, ep, client, renderer) if client else expert_actions(world, ep, rng, args.noise, args.pace, args.retry)
+        acts = policy_actions(world, ep, client, renderer) if client else expert_actions(world, ep, rng, args.noise, args.pace, args.retry, args.recovery)
         try:
             held = 0
             for _, a in acts:
@@ -185,7 +186,8 @@ def main():
                     help="the layouts sim.record makes with this --seed (worker 0's tries, in order)")
     ap.add_argument("--noise", type=float, default=0.0, help="expert DART noise, as in recording (0.04 max)")
     ap.add_argument("--pace", type=float, default=0.25, help="expert phase-duration jitter, as recorded (v5)")
-    ap.add_argument("--retry", type=float, default=0.15, help="fraction of episodes with a deliberate miss + retry")
+    ap.add_argument("--retry", type=float, default=0.10, help="fraction of episodes with a deliberate miss + regrasp")
+    ap.add_argument("--recovery", type=float, default=0.20, help="fraction of episodes that start off target (real-style)")
     ap.add_argument("--slow", type=float, default=1.0, help="playback slowdown (2 = half speed)")
     ap.add_argument("--video", type=Path, default=None, help="render to an mp4 instead of opening the viewer")
     ap.add_argument("--episodes", type=int, default=6, help="with --video")

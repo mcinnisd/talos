@@ -78,21 +78,48 @@ V3_SPAWN_ANGLE = (-0.6, 1.3)  # the real scene camera looks toward the robot's l
 MIN_SPACING = 0.075
 PARK = np.array([3.0, 3.0])  # unused objects rest here, far out of every camera
 HOME = np.array([0.0, -1.57, 1.57, 0.8, 0.0, 0.0])
+# v5: the real arm's folded rest pose, jaws closed (real_lamp1, 2026-10-18: (0.8, -100.7, 89.7, 10.4, 0) deg; lift
+# clipped to the sim's -100 deg limit). Real episodes all start here, so the sim's start noise is small.
+V5_REST = np.radians([0.8, -99.5, 89.7, 10.4, 0.0, 2.5])
+V5_REST_NOISE = 0.05  # rad per arm joint
+# v5 layout limits from David's desk (real_lamp1): the front edge to the robot's right and the hutch to its left.
+V5_BLOCK_Y = (-0.025, 0.26)
+V5_BOWL_Y = (0.024, 0.216)
 FIXED_JAW_MESH = "wrist_roll_follower_so101_v1"
 FINGER_CUT = -0.059  # along the grasp site's x: the fixed finger lies beyond this, the gripper housing behind it
 # Steeper than v1 so the arm's rest pose doesn't hide objects near the base.
 V2_SCENE_CAM_POS = (0.46, 0.0, 0.50)
 V2_SCENE_CAM_LOOKAT = (0.2, 0.0, 0.0)
-# v3: the real cameras, from scripts/calibrate_cameras.py run1 (docs/calibration/cameras_run1_2026-10-10.json).
-# Real 640x480 frames are centre-cropped to 480x480 before resizing to 224, so the square sim render
-# uses the real vertical field of view.
-V3_SCENE_CAM_POS = (0.2428, 0.1071, 0.7208)
-V3_SCENE_CAM_QUAT = (-0.0504, -0.0018, -0.0541, 0.9973)  # full rotation incl. roll; a look-at would flip the image
-V3_SCENE_CAM_LOOKAT = (0.241, 0.185, 0.0)  # where its optical axis meets the table (for reference)
+# v3: the real cameras. Scene camera from calibration run2 (docs/calibration/cameras_run2_2026-10-13.json, after the
+# servo swap), in its desk frame: the frame robot/real_arm.py maps real joints into (pan offset -14.8 deg puts sim
+# pan 0 along David's desk front edge). Run1 (base frame, 2026-10-10) was (0.2428, 0.1071, 0.7208),
+# (-0.0504, -0.0018, -0.0541, 0.9973). Real 640x480 frames are centre-cropped to 480x480 before resizing to 224,
+# so the square sim render uses the real vertical field of view.
+V3_SCENE_CAM_POS = (0.2909, 0.1274, 0.7147)
+V3_SCENE_CAM_QUAT = (-0.0037, 0.0243, -0.0150, 0.9996)  # full rotation incl. roll; a look-at would flip the image
+V3_SCENE_CAM_LOOKAT = (0.256, 0.149, 0.0)  # where its optical axis meets the table (for reference)
 V3_SCENE_CAM_FOVY = 37.1
 V3_WRIST_CAM_POS = (-0.0076, -0.0037, 0.0021)  # in the wrist_camera body, from the hand-eye calibration
 V3_WRIST_CAM_QUAT = (0.0278, 0.9978, -0.0263, -0.0541)
 V3_WRIST_CAM_FOVY = 44.4
+# Intrinsics (fx, fy, cx, cy at 640x480) from the same calibration. The real optical centre is not the image centre,
+# so a centre crop of a real frame looks a few degrees off the optical axis (scene: 53 px right, 16 px up of
+# 480). The sim cameras are turned by that much so a sim render matches the real centre crop.
+V3_SCENE_K = (710.2, 714.7, 372.9, 223.9)
+V3_WRIST_K = (580.6, 587.9, 356.0, 278.2)
+
+
+def _crop_centre_quat(quat, K, size=(640, 480)) -> list[float]:
+    """Camera quat turned so its optical axis points where the real camera's image centre looks."""
+    fx, fy, cx, cy = K
+    d = np.array([(size[0] / 2 - cx) / fx, -(size[1] / 2 - cy) / fy, -1.0])  # OpenCV (x right, y down) -> MuJoCo
+    d /= np.linalg.norm(d)
+    axis = np.cross([0.0, 0.0, -1.0], d)
+    turn = np.zeros(4)
+    mujoco.mju_axisAngle2Quat(turn, axis / np.linalg.norm(axis), float(np.arccos(-d[2])))
+    out = np.zeros(4)
+    mujoco.mju_mulQuat(out, np.asarray(quat, float), turn)
+    return out.tolist()
 # v3 looks: the real arm is black PLA with a cream wrist-camera mount; the real desk is dark walnut, which the
 # scene camera sees as grey-brown (0.42, 0.43, 0.40) in daylight and warmer under a lamp. Sampled from the
 # scene camera 2026-10-11. Per episode the table tint and the light colour/intensity are randomised to cover
@@ -136,6 +163,7 @@ BOWL_GLAZE = {  # name: (rgb, specular, shininess, speckle, u range)
     "white": ((0.80, 0.79, 0.74), 0.1, 0.1, 0.03, (0.1, 1.0)),
 }
 BOWL_SPAWN_RADIUS = (0.19, 0.27)  # bowl centre from the base: clear of the shoulder, reachable from above
+BOWL_MAX_HIDDEN = 0.25  # fraction of the bowl the arm's start pose may cover in the scene camera
 BOWL_CLEARANCE = 0.06  # rim-to-object gap at spawn: the open jaws hit the wall below ~5 cm
 BOWL_PARK = np.array([3.0, -3.0, 0.0])
 
@@ -403,10 +431,11 @@ class PickWorld:
         spec.option.cone = mujoco.mjtCone.mjCONE_ELLIPTIC
         spec.option.noslip_iterations = NOSLIP_ITERATIONS
         if version == "v3":
-            spec.worldbody.add_camera(name=SCENE_CAM, pos=V3_SCENE_CAM_POS, quat=V3_SCENE_CAM_QUAT,
-                                      fovy=V3_SCENE_CAM_FOVY)
+            spec.worldbody.add_camera(name=SCENE_CAM, pos=V3_SCENE_CAM_POS,
+                                      quat=_crop_centre_quat(V3_SCENE_CAM_QUAT, V3_SCENE_K), fovy=V3_SCENE_CAM_FOVY)
             wrist = spec.camera(camera.CAMERA)
-            wrist.pos, wrist.quat, wrist.fovy = V3_WRIST_CAM_POS, V3_WRIST_CAM_QUAT, V3_WRIST_CAM_FOVY
+            wrist.pos, wrist.fovy = V3_WRIST_CAM_POS, V3_WRIST_CAM_FOVY
+            wrist.quat = _crop_centre_quat(V3_WRIST_CAM_QUAT, V3_WRIST_K)
         else:
             spec.worldbody.add_camera(name=SCENE_CAM, pos=V2_SCENE_CAM_POS,
                                       xyaxes=_lookat_xyaxes(V2_SCENE_CAM_POS, V2_SCENE_CAM_LOOKAT), fovy=55)
@@ -567,13 +596,11 @@ class PickWorld:
             for obj in chosen:
                 m.geom_rgba[obj.geom, 3] = 1.0
                 self._resize(obj, self._random_half(obj.shape, rng))
-            q = HOME + rng.uniform(-arm_noise, arm_noise, 6)
-            q[5] = HOME[5]
+            q = self._start_pose(rng, arm_noise)
             for attempt in range(200):
                 if attempt and attempt % 20 == 0:  # some jitters / arm poses leave too little clear view: redraw
                     self._jitter_visuals(rng)
-                    q = HOME + rng.uniform(-arm_noise, arm_noise, 6)
-                    q[5] = HOME[5]
+                    q = self._start_pose(rng, arm_noise)
                 layout = self._layout(chosen, rng)
                 if layout is None:
                     continue
@@ -621,6 +648,18 @@ class PickWorld:
             mujoco.mj_forward(m, d)
         return Episode(chosen, target, prompt, category, heldout, self.task, bowl_xy)
 
+    def _start_pose(self, rng, arm_noise: float) -> np.ndarray:
+        """Place task: v3 starts from the real arm's folded rest pose (small noise), older worlds near HOME."""
+        if self.version == "v3":
+            q = V5_REST.copy()
+            q[:5] += rng.uniform(-V5_REST_NOISE, V5_REST_NOISE, 5)
+            lo, hi = self.model.jnt_range[:5, 0], self.model.jnt_range[:5, 1]
+            q[:5] = np.clip(q[:5], lo + 0.01, hi - 0.01)
+            return q
+        q = HOME + rng.uniform(-arm_noise, arm_noise, 6)
+        q[5] = HOME[5]
+        return q
+
     def snapshot(self, ep: Episode) -> dict:
         """The episode's starting layout, for the record: bowl, objects, camera jitter, light, arm start pose."""
         m, d = self.model, self.data
@@ -648,17 +687,22 @@ class PickWorld:
         mujoco.mju_quat2Mat(R, m.cam_quat[self._cam])
         f = size / 2 / np.tan(np.radians(m.cam_fovy[self._cam]) / 2)
         a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
-        items = [(bowl_xy, BOWL["outer_radius"], BOWL["height"])]
-        items += [(xy, np.linalg.norm(o.half[:2]), 2 * o.half_height) for o, xy in zip(chosen, positions)]
-        for xy, rad, h in items:
+        # Blocks must be fully clear of the arm. The bowl may be partly under the resting gripper (the real rest pose
+        # hovers over the near bowl positions), but no more than BOWL_MAX_HIDDEN of it.
+        items = [(bowl_xy, BOWL["outer_radius"], BOWL["height"], BOWL_MAX_HIDDEN)]
+        items += [(xy, np.linalg.norm(o.half[:2]), 2 * o.half_height, 0.0) for o, xy in zip(chosen, positions)]
+        for xy, rad, h, allowed in items:
+            hidden = total = 0
             for z in (0.0, h):
                 for r in (rad, rad / 2):
                     for t in a:
                         pt = R.reshape(3, 3).T @ (np.array([xy[0] + r * np.cos(t), xy[1] + r * np.sin(t), z])
                                                   - m.cam_pos[self._cam])
                         u, v = int(size / 2 + f * pt[0] / -pt[2]), int(size / 2 - f * pt[1] / -pt[2])
-                        if 0 <= u < size and 0 <= v < size and arm[v, u]:
-                            return True
+                        total += 1
+                        hidden += bool(0 <= u < size and 0 <= v < size and arm[v, u])
+            if hidden > allowed * total:
+                return True
         return False
 
     def _bowl_touched(self) -> bool:
@@ -682,10 +726,11 @@ class PickWorld:
         angles = V3_SPAWN_ANGLE if self.version == "v3" else SPAWN_ANGLE
         bowl_xy = None
         if self._bowl is not None:
-            for _ in range(tries):  # the whole bowl must be in view: about half the spawn ring qualifies
+            for _ in range(tries):  # the whole bowl must be in view (and on David's desk, v3)
                 r, a = rng.uniform(*BOWL_SPAWN_RADIUS), rng.uniform(*angles)
                 bowl_xy = np.array([r * np.cos(a), r * np.sin(a)])
-                if self.footprint_in_view(bowl_xy, BOWL["outer_radius"], BOWL["height"]):
+                on_desk = self.version != "v3" or V5_BOWL_Y[0] <= bowl_xy[1] <= V5_BOWL_Y[1]
+                if on_desk and self.footprint_in_view(bowl_xy, BOWL["outer_radius"], BOWL["height"]):
                     break
             else:
                 return None
@@ -696,7 +741,9 @@ class PickWorld:
                 xy = np.array([r * np.cos(a), r * np.sin(a)])
                 clear = bowl_xy is None or (np.linalg.norm(xy - bowl_xy)
                                             > BOWL["outer_radius"] + BOWL_CLEARANCE + np.linalg.norm(obj.half[:2]))
-                if clear and self.footprint_in_view(xy, np.linalg.norm(obj.half[:2]), 2 * obj.half_height) and all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed):
+                on_desk = self.version != "v3" or V5_BLOCK_Y[0] <= xy[1] <= V5_BLOCK_Y[1]
+                if clear and on_desk and self.footprint_in_view(xy, np.linalg.norm(obj.half[:2]),
+                                                                2 * obj.half_height) and all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed):
                     placed.append(xy)
                     break
             else:

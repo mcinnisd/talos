@@ -208,7 +208,7 @@ def main_v2(args) -> None:
             frames = args.save_frames / f"ep{i:03d}"
             frames.mkdir(parents=True, exist_ok=True)
         r = run_episode_v2(client, world, renderer, ep, execute=args.execute, frames_dir=frames, ensemble=args.ensemble,
-                           max_steps=250 if ep.task == "place" else 90)  # place: 25 s (v5: room for a retry)
+                           max_steps=300 if ep.task == "place" else 90)  # place: 30 s, the real limit
         results.append(r)
         print(f"ep {i:3d} {r['prompt']!r:44} {r['target']:16} success={r['success']!s:5} "
               f"{r['failure'] or '':12} steps={r['steps']} latency={r['latency_ms']:.0f} ms", flush=True)
