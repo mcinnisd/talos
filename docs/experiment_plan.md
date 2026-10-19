@@ -169,3 +169,12 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   Sim fixes already in (branch v3-place): tapered bowl with glaze, everything in the scene camera and not
   under the arm, expert reach over the bowl, grip friction 0.5 / 1 N·m / stiff jaw contact, light
   direction, disjoint record/eval RNG streams, per-episode layout + git SHA.
+- 2026-10-19 (before any v5 model trains): v5 sim aligned to David's first real episodes (real_lamp1, later
+  excluded from training): scene camera from calibration run2 in the desk frame, turned to match the real
+  centre crop; folded real rest pose (3.2, -104, 85.9, 65.5, -3.4 deg), sim lift limit -105 deg; real-like
+  pacing (normal episodes 15-19 s); 20 % recovery episodes that start 2-6 cm off target and correct over
+  3.5-8 s, 10 % honest regrasp retries (replaces decision 2's 15 % retries); gripper opens 18 deg past the
+  block, squeezes 4 deg; higher release; retreat ends ~14 cm up; layout rings blocks 12-31 cm, bowl 17-32 cm,
+  -0.9..1.5 rad within desk limits, clear of the resting jaws, fully in the (jittered) scene view. Real cards
+  and the regenerated real test set use the same rules. Sim eval limit 30 s. Approved by David from the
+  48-episode sample.
