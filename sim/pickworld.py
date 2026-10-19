@@ -458,6 +458,10 @@ class PickWorld:
                 size = [0.0125, 0.0125, 0] if shape == "cylinder" else [0.0125] * 3
                 body.add_geom(name=name, type=gtype, size=size, rgba=rgba, mass=0.02, friction=[1.5, 0.01, 0.001],
                               condim=4, solref=CUBE_SOLREF, solimp=[*CUBE_SOLIMP, 0.5, 2])
+        if version == "v3":  # a dim room instead of the blue sky gradient (the wrist camera sees it when raised)
+            for tex in spec.textures:
+                if tex.type == mujoco.mjtTexture.mjTEXTURE_SKYBOX:
+                    tex.rgb1, tex.rgb2 = [0.55, 0.52, 0.48], [0.18, 0.17, 0.16]
         if version == "v3":  # the real arm's colours instead of the upstream yellow
             for mat in spec.materials:
                 if mat.name.startswith("wrist_camera"):
