@@ -64,8 +64,10 @@ NOISY_PHASES = ("reach", "descend", "descend_miss", "realign", "lift")  # the cl
 # are honest throughout (what the arm did), as in real teleop, so the action sequence has no jumps.
 # Real teleop (real_lamp1, 2026-10-18): first motion to closed grasp takes 6.7-10.5 s (mean 8.1), ~2x the v3 expert;
 # transport and retreat already match. Idle 0.6-1.9 s before moving and 0.5-1.2 s after the retreat.
-SLOW_PHASES = {"reach": 2.2, "descend": 2.2, "close": 1.6}
-IDLE_START, IDLE_END = (0.6, 1.9), (0.5, 1.2)
+# The v5 real set (real_v5_lamp1/2, 2026-10-19, 40 episodes) is quicker: 8-17.5 s, ~12 s mean, so the approach is
+# slowed less than the real_lamp1 numbers suggested.
+SLOW_PHASES = {"reach": 1.4, "descend": 1.6, "close": 1.3}
+IDLE_START, IDLE_END = (0.3, 1.2), (0.3, 1.0)
 # Real recoveries start 1.7-6.3 cm sideways (up to ~5 cm high) with the jaws open, and take 3.5-8.2 s to correct.
 RECOVERY_SIDE, RECOVERY_UP, RECOVERY_TIME = (0.02, 0.06), (0.0, 0.045), (3.5, 8.0)
 # Real gripper: opens ~18 deg past the block (sim 26), squeezes a few deg past contact (sim 8.6; David now squeezes
