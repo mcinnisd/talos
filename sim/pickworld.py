@@ -78,13 +78,19 @@ V3_SPAWN_ANGLE = (-0.6, 1.3)  # the real scene camera looks toward the robot's l
 MIN_SPACING = 0.075
 PARK = np.array([3.0, 3.0])  # unused objects rest here, far out of every camera
 HOME = np.array([0.0, -1.57, 1.57, 0.8, 0.0, 0.0])
-# v5: the real arm's folded rest pose, jaws closed (real_lamp1, 2026-10-18: (0.8, -100.7, 89.7, 10.4, 0) deg; lift
-# clipped to the sim's -100 deg limit). Real episodes all start here, so the sim's start noise is small.
-V5_REST = np.radians([0.8, -99.5, 89.7, 10.4, 0.0, 2.5])
+# v5: the real arm's folded rest pose, jaws closed: mean of real_lamp1 first frames (eps 2/3/5/7, sim degrees:
+# pan 0.9-5.1, lift -104 (the real hard stop), elbow 84.5-88.8, wrist_flex 60.8-68.0, roll -5.0..-0.2).
+# The wrist camera looks steeply down at the desk from ~4 cm up. Real episodes all start here, so start noise is small.
+V5_REST = np.radians([3.2, -104.0, 85.9, 65.5, -3.4, 2.5])
+V5_LIFT_MIN = np.radians(-105.0)  # sim shoulder_lift limit widened from -100 deg to reach the real rest stop
 V5_REST_NOISE = 0.05  # rad per arm joint
 # v5 layout limits from David's desk (real_lamp1): the front edge to the robot's right and the hutch to its left.
 V5_BLOCK_Y = (-0.025, 0.26)
 V5_BOWL_Y = (0.024, 0.216)
+# v5 spawn rings (place task). With the run2 camera, the desk limits and the resting gripper inside the workspace,
+# the v3 rings (blocks 15-29 cm, bowl 19-27 cm, -0.6..1.3 rad) fit a full layout in under 5 % of draws; the view,
+# desk and rest-gripper checks now do the bounding, and the rings only cap reach.
+V5_BLOCK_RADIUS, V5_BOWL_RADIUS, V5_SPAWN_ANGLE = (0.12, 0.31), (0.17, 0.32), (-0.9, 1.5)
 FIXED_JAW_MESH = "wrist_roll_follower_so101_v1"
 FINGER_CUT = -0.059  # along the grasp site's x: the fixed finger lies beyond this, the gripper housing behind it
 # Steeper than v1 so the arm's rest pose doesn't hide objects near the base.
@@ -458,6 +464,9 @@ class PickWorld:
                 size = [0.0125, 0.0125, 0] if shape == "cylinder" else [0.0125] * 3
                 body.add_geom(name=name, type=gtype, size=size, rgba=rgba, mass=0.02, friction=[1.5, 0.01, 0.001],
                               condim=4, solref=CUBE_SOLREF, solimp=[*CUBE_SOLIMP, 0.5, 2])
+        if version == "v3":
+            lift = spec.joint("shoulder_lift")
+            lift.range = [min(lift.range[0], V5_LIFT_MIN), lift.range[1]]
         if version == "v3":  # a dim room instead of the blue sky gradient (the wrist camera sees it when raised)
             for tex in spec.textures:
                 if tex.type == mujoco.mjtTexture.mjTEXTURE_SKYBOX:
@@ -652,6 +661,19 @@ class PickWorld:
             mujoco.mj_forward(m, d)
         return Episode(chosen, target, prompt, category, heldout, self.task, bowl_xy)
 
+    def _clear_of_rest_gripper(self, xy, radius: float, gap: float = 0.03) -> bool:
+        """v3: the folded rest pose leaves the gripper ~4 cm above the desk inside the workspace; keep objects out
+        from under it (they would touch it or hide beneath it in the scene camera)."""
+        if self.version != "v3":
+            return True
+        if not hasattr(self, "_rest_gripper_xy"):
+            d = mujoco.MjData(self.model)
+            d.qpos[:6] = V5_REST
+            mujoco.mj_kinematics(self.model, d)
+            self._rest_gripper_xy = d.site_xpos[self.model.site("gripperframe").id][:2].copy()  # the jaw tips
+            self._rest_gripper_r = 0.04
+        return np.linalg.norm(np.asarray(xy) - self._rest_gripper_xy) > self._rest_gripper_r + radius + gap
+
     def _start_pose(self, rng, arm_noise: float) -> np.ndarray:
         """Place task: v3 starts from the real arm's folded rest pose (small noise), older worlds near HOME."""
         if self.version == "v3":
@@ -727,13 +749,16 @@ class PickWorld:
 
     def _layout(self, chosen, rng, tries: int = 200):
         """(bowl xy or None, [object xy]) with every object in view, spaced, and clear of the bowl; None if stuck."""
-        angles = V3_SPAWN_ANGLE if self.version == "v3" else SPAWN_ANGLE
+        angles = V5_SPAWN_ANGLE if self.version == "v3" else SPAWN_ANGLE
+        bowl_ring = V5_BOWL_RADIUS if self.version == "v3" else BOWL_SPAWN_RADIUS
+        block_ring = V5_BLOCK_RADIUS if self.version == "v3" else SPAWN_RADIUS
         bowl_xy = None
         if self._bowl is not None:
             for _ in range(tries):  # the whole bowl must be in view (and on David's desk, v3)
-                r, a = rng.uniform(*BOWL_SPAWN_RADIUS), rng.uniform(*angles)
+                r, a = rng.uniform(*bowl_ring), rng.uniform(*angles)
                 bowl_xy = np.array([r * np.cos(a), r * np.sin(a)])
                 on_desk = self.version != "v3" or V5_BOWL_Y[0] <= bowl_xy[1] <= V5_BOWL_Y[1]
+                on_desk = on_desk and self._clear_of_rest_gripper(bowl_xy, BOWL["outer_radius"])
                 if on_desk and self.footprint_in_view(bowl_xy, BOWL["outer_radius"], BOWL["height"]):
                     break
             else:
@@ -741,11 +766,12 @@ class PickWorld:
         placed = []
         for obj in chosen:
             for _ in range(tries):
-                r, a = rng.uniform(*SPAWN_RADIUS), rng.uniform(*angles)
+                r, a = rng.uniform(*block_ring), rng.uniform(*angles)
                 xy = np.array([r * np.cos(a), r * np.sin(a)])
                 clear = bowl_xy is None or (np.linalg.norm(xy - bowl_xy)
                                             > BOWL["outer_radius"] + BOWL_CLEARANCE + np.linalg.norm(obj.half[:2]))
                 on_desk = self.version != "v3" or V5_BLOCK_Y[0] <= xy[1] <= V5_BLOCK_Y[1]
+                on_desk = on_desk and self._clear_of_rest_gripper(xy, np.linalg.norm(obj.half[:2]))
                 if clear and on_desk and self.footprint_in_view(xy, np.linalg.norm(obj.half[:2]),
                                                                 2 * obj.half_height) and all(np.linalg.norm(xy - p) > MIN_SPACING for p in placed):
                     placed.append(xy)

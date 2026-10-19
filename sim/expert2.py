@@ -60,7 +60,8 @@ CORRECT_TIME = 0.6  # s, only with offset > 0: from the perturbed descent end to
 NOISY_PHASES = ("reach", "descend", "descend_miss", "realign", "lift")  # the close itself stays clean
 # v5 (David, 2026-10-13). Pacing: each phase lasts its base time x U(1 - pace, 1 + pace), and the final descent and
 # close are slower (more frames where precision matters). Descent noise tapers to this floor instead of zero.
-# Retries: the descent ends beside the block, the jaws close on nothing, then reopen, rise and grasp properly.
+# Retries: the descent ends beside the block, the jaws close on nothing, then reopen, rise and grasp properly. Labels
+# are honest throughout (what the arm did), as in real teleop, so the action sequence has no jumps.
 # Real teleop (real_lamp1, 2026-10-18): first motion to closed grasp takes 6.7-10.5 s (mean 8.1), ~2x the v3 expert;
 # transport and retreat already match. Idle 0.6-1.9 s before moving and 0.5-1.2 s after the retreat.
 SLOW_PHASES = {"reach": 2.2, "descend": 2.2, "close": 1.6}
@@ -73,7 +74,7 @@ V5_OPEN_MARGIN, V5_SQUEEZE = np.radians(18.0), np.radians(4.0)
 V5_DROP_HEIGHT = (0.012, 0.04)
 V5_RETREAT_Z = (0.125, 0.155)
 DESCEND_NOISE_FLOOR = 0.35
-RETRY_PHASES = (("descend_miss", 1.2), ("close_miss", 0.6), ("reopen", 0.6), ("realign", 1.0))
+RETRY_PHASES = (("descend_miss", 1.2), ("close_miss", 0.6), ("reopen", 0.6), ("realign", 1.6))
 RETRY_RISE = 0.03  # m the gripper rises after the empty close
 RETRY_MISS = (0.015, 0.03)  # m beyond the block's edge the missed descent ends
 
@@ -347,13 +348,12 @@ class PickExpert:
                 if phase == "descend" and (self.offset > 0 or self.recover) and not self.retried:
                     off = self._draw_offset(ep.target, R, p_grasp)
                     arm_exec = self._line(p0, p_grasp + off, R, start[:5], steps)
-            elif phase == "descend_miss":  # labels head for the grasp; the arm actually ends beside the block
-                p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
-                arm = self._line(p0, p_grasp, R, start[:5], steps)
-                arm_exec = self._line(p0, p_grasp + miss, R, start[:5], steps)
+            elif phase == "descend_miss":  # an honest miss, labelled as done (like a real teleop regrasp): the
+                p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))  # descent ends beside the block
+                arm = self._line(p0, p_grasp + miss, R, start[:5], steps)
                 grip = grip_open
             elif phase == "close_miss":  # the jaws close on nothing beside the block
-                arm, arm_exec = [start[:5]] * steps, [q_miss] * steps
+                arm = [start[:5]] * steps
                 grip = grip_close
             elif phase in ("reopen", "realign"):  # honest recovery from where the arm really is: labels = executed
                 p0, _ = ik.site_pose(self.w.model, _kin(self.w, start))
@@ -392,10 +392,7 @@ class PickExpert:
                 yield phase, label.copy(), executed
             if phase == "descend" and arm_exec is not None:
                 q_off = arm_exec[-1]
-            if phase == "descend_miss":
-                q_miss = arm_exec[-1]
-            if phase == "close_miss":  # from here on the labels follow the arm's real pose
-                label[:5] = q_miss
+
 
 
 def _kin(world: PickWorld, q6: np.ndarray) -> mujoco.MjData:
