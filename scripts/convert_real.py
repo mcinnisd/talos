@@ -29,10 +29,11 @@ from robot.real_arm import JOINT_OFFSETS_DEG, GripperMap  # noqa: E402
 
 FPS_OUT = 10
 SIZE = 224
-# Gripper % <-> sim radians, fitted 2026-10-20 (UNVERIFIED on hardware). Slope: 1 % = 1.36 servo deg (calibration
-# range). Offset: real jaws holding a 29 mm block (cube 12-15 %, triangle 11-17 %) = the sim pinch angle for the same
-# blocks (0.188 rad); brick check: real 17-18 % -> 0.277 rad vs sim 0.316. Closed (3 %) -> -0.067 rad.
-GRIPPER = GripperMap(pct_per_rad=float(1 / np.radians(1.36)), pct_at_zero=5.8)
+# Gripper % <-> sim radians, checked on the arm 2026-10-20 (follower ticks, calibration 2000-3541 = 135.4 deg):
+# slope 1 % = 1.354 servo deg; jaws touching a 28.6 mm block on both sides (cube 18.6 %, brick 18.2 %, triangle 17.9 %)
+# = the sim pinch angle for the same blocks (0.188 rad). Check: shut on nothing (2.8 %) -> -0.176 rad, the sim's
+# closed limit (-0.175). Fully open (99.4 %) is past the sim's 1.745 rad open limit.
+GRIPPER = GripperMap(pct_per_rad=float(1 / np.radians(1.354)), pct_at_zero=10.24)
 
 
 def to_sim(v: np.ndarray) -> np.ndarray:
