@@ -178,3 +178,7 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   -0.9..1.5 rad within desk limits, clear of the resting jaws, fully in the (jittered) scene view. Real cards
   and the regenerated real test set use the same rules. Sim eval limit 30 s. Approved by David from the
   48-episode sample.
+- 2026-10-20: all three models train on RunPod A40s (L40S sold out) with the 10k-step LR schedule and **stop
+  at step 8000** (David, for budget; REAL's validation loss bottomed near step 1500 and drifts up slightly after,
+  so more steps mostly help the sim-data models). Checkpoints at 2k/4k/6k/8k. Reported at step 8000. SIM and
+  SIM+REAL restarted at 14:38 UTC after an out-of-RAM crash at their step-1000 checkpoint.
