@@ -1,0 +1,696 @@
+{
+ "seed": 7000,
+ "desk_left_cm": {
+  "blocks": [
+   -2.5,
+   26.0
+  ],
+  "bowl": [
+   2.4000000000000004,
+   21.6
+  ]
+ },
+ "skipped_draws": 16,
+ "layouts": [
+  {
+   "id": 1,
+   "prompt": "stash the red object in the bowl",
+   "category": "color",
+   "heldout_phrasing": true,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.6,
+    "left_cm": 6.7
+   },
+   "blocks": [
+    {
+     "block": "green triangle",
+     "forward_cm": 14.4,
+     "left_cm": 19.0,
+     "yaw_deg": 65,
+     "target": false
+    },
+    {
+     "block": "red cube",
+     "forward_cm": 9.7,
+     "left_cm": 25.3,
+     "yaw_deg": 20,
+     "target": true
+    },
+    {
+     "block": "yellow triangle",
+     "forward_cm": 5.8,
+     "left_cm": 14.9,
+     "yaw_deg": 25,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 2,
+   "prompt": "put the blue roof in the bowl",
+   "category": "color",
+   "heldout_phrasing": false,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 24.9,
+    "left_cm": 7.6
+   },
+   "blocks": [
+    {
+     "block": "yellow triangle",
+     "forward_cm": 5.8,
+     "left_cm": 14.9,
+     "yaw_deg": 51,
+     "target": false
+    },
+    {
+     "block": "red triangle",
+     "forward_cm": 14.6,
+     "left_cm": 25.0,
+     "yaw_deg": 135,
+     "target": false
+    },
+    {
+     "block": "blue triangle",
+     "forward_cm": 7.1,
+     "left_cm": 22.3,
+     "yaw_deg": 126,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 3,
+   "prompt": "place the yellow brick into the bowl please",
+   "category": "color",
+   "heldout_phrasing": false,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 9.3,
+    "left_cm": 19.1
+   },
+   "blocks": [
+    {
+     "block": "green brick",
+     "forward_cm": 19.9,
+     "left_cm": 4.2,
+     "yaw_deg": 155,
+     "target": false
+    },
+    {
+     "block": "red cube",
+     "forward_cm": 27.8,
+     "left_cm": 3.6,
+     "yaw_deg": 38,
+     "target": false
+    },
+    {
+     "block": "yellow brick",
+     "forward_cm": 26.4,
+     "left_cm": 11.7,
+     "yaw_deg": 135,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 4,
+   "prompt": "place the thing on your right into the bowl please",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.4,
+    "left_cm": 6.5
+   },
+   "blocks": [
+    {
+     "block": "blue brick",
+     "forward_cm": 8.7,
+     "left_cm": 18.1,
+     "yaw_deg": 155,
+     "target": true
+    },
+    {
+     "block": "yellow cube",
+     "forward_cm": 17.3,
+     "left_cm": 22.7,
+     "yaw_deg": 156,
+     "target": false
+    },
+    {
+     "block": "red triangle",
+     "forward_cm": 10.2,
+     "left_cm": 25.9,
+     "yaw_deg": 63,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 5,
+   "prompt": "stash the red triangle block in the bowl",
+   "category": "color_shape",
+   "heldout_phrasing": true,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 25.7,
+    "left_cm": 6.1
+   },
+   "blocks": [
+    {
+     "block": "yellow brick",
+     "forward_cm": 8.6,
+     "left_cm": 21.8,
+     "yaw_deg": 105,
+     "target": false
+    },
+    {
+     "block": "blue triangle",
+     "forward_cm": 8.9,
+     "left_cm": 12.3,
+     "yaw_deg": 34,
+     "target": false
+    },
+    {
+     "block": "red triangle",
+     "forward_cm": 18.0,
+     "left_cm": 21.3,
+     "yaw_deg": 49,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 6,
+   "prompt": "get the green brick into the bowl",
+   "category": "color",
+   "heldout_phrasing": false,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 26.3,
+    "left_cm": 5.9
+   },
+   "blocks": [
+    {
+     "block": "red triangle",
+     "forward_cm": 11.7,
+     "left_cm": 24.8,
+     "yaw_deg": 50,
+     "target": false
+    },
+    {
+     "block": "blue cube",
+     "forward_cm": 13.2,
+     "left_cm": 17.5,
+     "yaw_deg": 132,
+     "target": false
+    },
+    {
+     "block": "green brick",
+     "forward_cm": 5.5,
+     "left_cm": 18.1,
+     "yaw_deg": 22,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 7,
+   "prompt": "get the thing closest to you into the bowl",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.7,
+    "left_cm": 7.2
+   },
+   "blocks": [
+    {
+     "block": "blue brick",
+     "forward_cm": 8.6,
+     "left_cm": 12.7,
+     "yaw_deg": 142,
+     "target": true
+    },
+    {
+     "block": "yellow cube",
+     "forward_cm": 9.1,
+     "left_cm": 20.3,
+     "yaw_deg": 160,
+     "target": false
+    },
+    {
+     "block": "red brick",
+     "forward_cm": 15.5,
+     "left_cm": 24.3,
+     "yaw_deg": 15,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 8,
+   "prompt": "place the yellow triangle block into the bowl please",
+   "category": "color_shape",
+   "heldout_phrasing": false,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 25.2,
+    "left_cm": 7.5
+   },
+   "blocks": [
+    {
+     "block": "green triangle",
+     "forward_cm": 9.2,
+     "left_cm": 25.8,
+     "yaw_deg": 120,
+     "target": false
+    },
+    {
+     "block": "yellow triangle",
+     "forward_cm": 5.0,
+     "left_cm": 15.0,
+     "yaw_deg": 42,
+     "target": true
+    },
+    {
+     "block": "red cube",
+     "forward_cm": 16.3,
+     "left_cm": 23.2,
+     "yaw_deg": 24,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 9,
+   "prompt": "drop the object on your left into the dish",
+   "category": "spatial",
+   "heldout_phrasing": true,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 25.6,
+    "left_cm": 5.4
+   },
+   "blocks": [
+    {
+     "block": "blue cube",
+     "forward_cm": 12.6,
+     "left_cm": 15.4,
+     "yaw_deg": 25,
+     "target": false
+    },
+    {
+     "block": "red cube",
+     "forward_cm": 4.5,
+     "left_cm": 15.6,
+     "yaw_deg": 91,
+     "target": false
+    },
+    {
+     "block": "yellow brick",
+     "forward_cm": 13.1,
+     "left_cm": 25.8,
+     "yaw_deg": 138,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 10,
+   "prompt": "can you put the thing on your right in the bowl",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.3,
+    "left_cm": 8.5
+   },
+   "blocks": [
+    {
+     "block": "red triangle",
+     "forward_cm": 7.0,
+     "left_cm": 24.3,
+     "yaw_deg": 47,
+     "target": false
+    },
+    {
+     "block": "blue triangle",
+     "forward_cm": 14.7,
+     "left_cm": 22.2,
+     "yaw_deg": 74,
+     "target": false
+    },
+    {
+     "block": "green cube",
+     "forward_cm": 6.0,
+     "left_cm": 14.3,
+     "yaw_deg": 9,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 11,
+   "prompt": "please put the one on your right in the bowl",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 24.3,
+    "left_cm": 9.0
+   },
+   "blocks": [
+    {
+     "block": "yellow brick",
+     "forward_cm": 6.8,
+     "left_cm": 23.3,
+     "yaw_deg": 105,
+     "target": false
+    },
+    {
+     "block": "red triangle",
+     "forward_cm": 14.1,
+     "left_cm": 25.0,
+     "yaw_deg": 158,
+     "target": false
+    },
+    {
+     "block": "blue brick",
+     "forward_cm": 6.7,
+     "left_cm": 15.3,
+     "yaw_deg": 87,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 12,
+   "prompt": "move the red triangle into the bowl",
+   "category": "color_shape",
+   "heldout_phrasing": false,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 25.6,
+    "left_cm": 7.6
+   },
+   "blocks": [
+    {
+     "block": "yellow brick",
+     "forward_cm": 8.5,
+     "left_cm": 24.5,
+     "yaw_deg": 20,
+     "target": false
+    },
+    {
+     "block": "red triangle",
+     "forward_cm": 16.0,
+     "left_cm": 23.2,
+     "yaw_deg": 34,
+     "target": true
+    },
+    {
+     "block": "green triangle",
+     "forward_cm": 5.0,
+     "left_cm": 14.3,
+     "yaw_deg": 44,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 13,
+   "prompt": "drop the red object into the dish",
+   "category": "color",
+   "heldout_phrasing": true,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.7,
+    "left_cm": 7.3
+   },
+   "blocks": [
+    {
+     "block": "blue brick",
+     "forward_cm": 9.4,
+     "left_cm": 14.5,
+     "yaw_deg": 173,
+     "target": false
+    },
+    {
+     "block": "yellow cube",
+     "forward_cm": 15.5,
+     "left_cm": 24.2,
+     "yaw_deg": 39,
+     "target": false
+    },
+    {
+     "block": "red cube",
+     "forward_cm": 7.5,
+     "left_cm": 23.1,
+     "yaw_deg": 166,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 14,
+   "prompt": "drop the green rectangle in the bowl",
+   "category": "color",
+   "heldout_phrasing": false,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 26.1,
+    "left_cm": 5.4
+   },
+   "blocks": [
+    {
+     "block": "red brick",
+     "forward_cm": 9.3,
+     "left_cm": 12.9,
+     "yaw_deg": 110,
+     "target": false
+    },
+    {
+     "block": "yellow cube",
+     "forward_cm": 14.6,
+     "left_cm": 22.8,
+     "yaw_deg": 158,
+     "target": false
+    },
+    {
+     "block": "green brick",
+     "forward_cm": 6.6,
+     "left_cm": 21.7,
+     "yaw_deg": 171,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 15,
+   "prompt": "put the one on your right into the bowl",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 21.9,
+    "left_cm": 15.8
+   },
+   "blocks": [
+    {
+     "block": "blue cube",
+     "forward_cm": 28.8,
+     "left_cm": -2.0,
+     "yaw_deg": 100,
+     "target": true
+    },
+    {
+     "block": "green brick",
+     "forward_cm": 7.4,
+     "left_cm": 25.7,
+     "yaw_deg": 53,
+     "target": false
+    },
+    {
+     "block": "red brick",
+     "forward_cm": 4.5,
+     "left_cm": 14.6,
+     "yaw_deg": 74,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 16,
+   "prompt": "pick up the yellow long block and put it in the bowl",
+   "category": "color",
+   "heldout_phrasing": false,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 25.5,
+    "left_cm": 5.9
+   },
+   "blocks": [
+    {
+     "block": "red cube",
+     "forward_cm": 5.3,
+     "left_cm": 14.4,
+     "yaw_deg": 146,
+     "target": false
+    },
+    {
+     "block": "yellow brick",
+     "forward_cm": 7.6,
+     "left_cm": 23.3,
+     "yaw_deg": 168,
+     "target": true
+    },
+    {
+     "block": "blue cube",
+     "forward_cm": 15.3,
+     "left_cm": 21.6,
+     "yaw_deg": 103,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 17,
+   "prompt": "would you mind putting the yellow brick in the bowl",
+   "category": "color_shape",
+   "heldout_phrasing": true,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 9.4,
+    "left_cm": 18.9
+   },
+   "blocks": [
+    {
+     "block": "green triangle",
+     "forward_cm": 27.6,
+     "left_cm": 3.9,
+     "yaw_deg": 24,
+     "target": false
+    },
+    {
+     "block": "yellow brick",
+     "forward_cm": 19.3,
+     "left_cm": 4.1,
+     "yaw_deg": 97,
+     "target": true
+    },
+    {
+     "block": "blue brick",
+     "forward_cm": 26.2,
+     "left_cm": 11.6,
+     "yaw_deg": 55,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 18,
+   "prompt": "place the red triangle into the bowl please",
+   "category": "color_shape",
+   "heldout_phrasing": false,
+   "lighting": "lamp, blinds closed",
+   "bowl": {
+    "forward_cm": 14.1,
+    "left_cm": 19.7
+   },
+   "blocks": [
+    {
+     "block": "red triangle",
+     "forward_cm": 18.6,
+     "left_cm": 3.5,
+     "yaw_deg": 83,
+     "target": true
+    },
+    {
+     "block": "green brick",
+     "forward_cm": 25.6,
+     "left_cm": 0.2,
+     "yaw_deg": 139,
+     "target": false
+    },
+    {
+     "block": "blue triangle",
+     "forward_cm": 26.8,
+     "left_cm": 8.6,
+     "yaw_deg": 55,
+     "target": false
+    }
+   ]
+  },
+  {
+   "id": 19,
+   "prompt": "please put the object on your left in the bowl",
+   "category": "spatial",
+   "heldout_phrasing": false,
+   "lighting": "bright daylight",
+   "bowl": {
+    "forward_cm": 11.6,
+    "left_cm": 17.2
+   },
+   "blocks": [
+    {
+     "block": "blue cube",
+     "forward_cm": 19.1,
+     "left_cm": 2.0,
+     "yaw_deg": 148,
+     "target": false
+    },
+    {
+     "block": "green brick",
+     "forward_cm": 27.6,
+     "left_cm": 1.4,
+     "yaw_deg": 136,
+     "target": false
+    },
+    {
+     "block": "yellow triangle",
+     "forward_cm": 27.4,
+     "left_cm": 9.1,
+     "yaw_deg": 54,
+     "target": true
+    }
+   ]
+  },
+  {
+   "id": 20,
+   "prompt": "please put the yellow brick in the bowl",
+   "category": "color_shape",
+   "heldout_phrasing": false,
+   "lighting": "dim / evening daylight",
+   "bowl": {
+    "forward_cm": 26.3,
+    "left_cm": 5.5
+   },
+   "blocks": [
+    {
+     "block": "red brick",
+     "forward_cm": 16.0,
+     "left_cm": 21.3,
+     "yaw_deg": 95,
+     "target": false
+    },
+    {
+     "block": "blue brick",
+     "forward_cm": 8.9,
+     "left_cm": 26.0,
+     "yaw_deg": 50,
+     "target": false
+    },
+    {
+     "block": "yellow brick",
+     "forward_cm": 6.3,
+     "left_cm": 15.4,
+     "yaw_deg": 70,
+     "target": true
+    }
+   ]
+  }
+ ]
+}

@@ -1,6 +1,6 @@
 import numpy as np
 
-from robot.real_arm import (JOINT_OFFSETS_DEG, LIMITS, GripperMap, MockFollower, RealArm, action_to_robot,
+from robot.real_arm import (JOINTS, JOINT_OFFSETS_DEG, LIMITS, GripperMap, MockFollower, RealArm, action_to_robot,
                              state_to_sim)
 
 
@@ -19,12 +19,13 @@ def test_arm_command_clamped_to_limits():
 
 
 def test_joint_offsets_map_folded_rest_to_sim_stops():
-    # The follower reads ~0 deg for shoulder_lift / elbow_flex at its folded rest (its calibration pose);
+    # Folded rest as the recalibrated follower reads it (2026-10-13): shoulder_lift ~-100, elbow_flex ~+97 deg;
     # in the sim that pose sits near the joint stops (-1.745 / +1.69 rad).
-    q = state_to_sim({"shoulder_pan.pos": 0, "shoulder_lift.pos": 0, "elbow_flex.pos": 0, "wrist_flex.pos": 0,
-                      "wrist_roll.pos": 0, "gripper.pos": 0})
+    q = state_to_sim({"shoulder_pan.pos": 15.6, "shoulder_lift.pos": -100.4, "elbow_flex.pos": 97.2,
+                      "wrist_flex.pos": 13.9, "wrist_roll.pos": 0, "gripper.pos": 0})
     assert abs(q[1] - LIMITS[1, 0]) < np.radians(15) and abs(q[2] - LIMITS[2, 1]) < np.radians(15)
-    assert np.allclose(np.degrees(q[:5]), JOINT_OFFSETS_DEG)
+    zero = state_to_sim(dict.fromkeys([f"{j}.pos" for j in JOINTS], 0.0))
+    assert np.allclose(np.degrees(zero[:5]), JOINT_OFFSETS_DEG)
 
 
 def test_gripper_map_clamps_to_0_100():
@@ -33,10 +34,10 @@ def test_gripper_map_clamps_to_0_100():
 
 
 def test_command_is_rate_limited():
-    arm = RealArm(MockFollower(), max_step_rad=0.1)
+    arm = RealArm(MockFollower(start_deg=-JOINT_OFFSETS_DEG), max_step_rad=0.1)  # starts at sim zero
     sent = arm.command(np.array([1.0, 0, 0, 0, 0, 0]))
     assert np.isclose(sent[0], 0.1)
-    assert np.isclose(np.radians(arm.robot.sent[-1]["shoulder_pan.pos"]), 0.1)
+    assert np.isclose(np.radians(arm.robot.sent[-1]["shoulder_pan.pos"] + JOINT_OFFSETS_DEG[0]), 0.1)
 
 
 def test_converges_to_target_with_repeated_commands():
@@ -45,3 +46,13 @@ def test_converges_to_target_with_repeated_commands():
     for _ in range(60):
         arm.command(target)
     assert np.allclose(arm.state(), target, atol=0.02)
+
+
+def test_lift_limit_matches_the_v5_sim():
+    from sim import pickworld as P
+
+    assert np.isclose(LIMITS[1, 0], P.V5_LIFT_MIN)
+    rest = state_to_sim({"shoulder_pan.pos": 19.9, "shoulder_lift.pos": -103.7, "elbow_flex.pos": 92.7,
+                         "wrist_flex.pos": 70.0, "wrist_roll.pos": -3.8, "gripper.pos": 2.0})
+    sent = action_to_robot(rest)
+    assert abs(sent["shoulder_lift.pos"] - (-103.7)) < 1e-3  # a command at the real rest isn't clipped
