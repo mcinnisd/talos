@@ -44,7 +44,16 @@ REPO_IDS = {  # LeRobot dataset per recording: v1 = 3 cubes (sim/tabletop.py), v
 }
 # Mixtures: dataset key -> [(component dataset key, share of every batch)]. Sampled per example, so each batch is
 # ~70 % real / ~30 % sim however many episodes each side has (experiment plan, SIM+REAL).
-MIXES = {"v5mix": [("v5real", 0.7), ("v5sim", 0.3)]}
+# Big recordings are converted in parallel shards (cloud/prep_data.py convert --shards N): LeRobot writes ~5 frames/s
+# per process. A shard group trains like one dataset: its components get share None = sampled by size.
+SIM_SHARDS = 16
+for _i in range(SIM_SHARDS):
+    REPO_IDS[f"v5sim_s{_i}"] = f"talos/so101_place_v5_sim_s{_i}"
+REPO_IDS["v5simsh"] = "talos/so101_place_v5_simsh"  # norm stats of the whole sharded sim set
+MIXES = {
+    "v5simsh": [(f"v5sim_s{_i}", None) for _i in range(SIM_SHARDS)],
+    "v5mix": [("v5real", 0.7), ("v5simsh", 0.3)],
+}
 
 
 def mixed_dataset(config, dataset: str, *, normalize: bool = True):
@@ -53,19 +62,33 @@ def mixed_dataset(config, dataset: str, *, normalize: bool = True):
     import torch
     from openpi.training import data_loader as _dl
 
-    parts, weights = [], []
-    for key, share in MIXES[dataset]:
-        data = dataclasses.replace(config.data, repo_id=REPO_IDS[key],
-                                   assets=_config.AssetsConfig(asset_id=REPO_IDS[dataset]))
-        data_config = data.create(config.assets_dirs, config.model)
-        ds = _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model)
-        if normalize:
-            ds = _dl.transform_dataset(ds, data_config)
-        else:
-            ds = _dl.TransformedDataset(ds, [*data_config.repack_transforms.inputs,
-                                             *data_config.data_transforms.inputs, RemoveStrings()])
-        parts.append(ds)
-        weights.append(np.full(len(ds), share / len(ds)))
+    def leaves(key: str) -> list[str]:
+        """Leaf dataset keys of `key` (a shard group like v5simsh flattens to its shards)."""
+        return [leaf for k, _ in MIXES[key] for leaf in leaves(k)] if key in MIXES else [key]
+
+    tops = MIXES[dataset]
+    assert all(s is None for _, s in tops) or all(s is not None for _, s in tops), "mix None and shares"
+    parts, sizes, shares = [], [], []
+    for top_key, top_share in tops:
+        group_parts = []
+        for key in leaves(top_key):
+            data = dataclasses.replace(config.data, repo_id=REPO_IDS[key],
+                                       assets=_config.AssetsConfig(asset_id=REPO_IDS[dataset]))
+            data_config = data.create(config.assets_dirs, config.model)
+            ds = _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model)
+            if normalize:
+                ds = _dl.transform_dataset(ds, data_config)
+            else:
+                ds = _dl.TransformedDataset(ds, [*data_config.repack_transforms.inputs,
+                                                 *data_config.data_transforms.inputs, RemoveStrings()])
+            group_parts.append(ds)
+        n = sum(len(d) for d in group_parts)
+        for ds in group_parts:  # within a group every example is equally likely; the group gets top_share
+            parts.append(ds)
+            sizes.append(len(ds))
+            shares.append(len(ds) if top_share is None else top_share * len(ds) / n)  # None: by size
+    total = sum(shares)
+    weights = [np.full(n, s / total / n) for n, s in zip(sizes, shares)]
     return torch.utils.data.ConcatDataset(parts), np.concatenate(weights)
 ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
 DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute

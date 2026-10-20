@@ -54,52 +54,12 @@ VOLUMES = {CACHE: cache, DATA: data_vol}
 
 @app.function(volumes=VOLUMES, timeout=60 * 60 * 5, cpu=8)  # v2: 56k frames ~70 min; v3 place: ~108k frames
 def convert(raw: str = "raw/sim_pick", dataset: str = "v1") -> str:
-    import pathlib
-    import shutil
+    """npz episodes -> LeRobot dataset (cloud/prep_data.py)."""
+    import prep_data
 
-    import numpy as np
-    import so101_policy as P
-    from lerobot.common.datasets.lerobot_dataset import HF_LEROBOT_HOME, LeRobotDataset
-
-    files = sorted(pathlib.Path(DATA, raw).glob("episode_*.npz"))
-    first = np.load(files[0])
-    h, w, _ = first["image"].shape[1:]
-    repo_id = P.REPO_IDS[dataset]
-    out = HF_LEROBOT_HOME / repo_id
-    shutil.rmtree(out, ignore_errors=True)
-    ds = LeRobotDataset.create(
-        repo_id=repo_id,
-        robot_type="so101_sim",
-        fps=10,
-        features={
-            "image": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channel"]},
-            "wrist_image": {"dtype": "image", "shape": (h, w, 3), "names": ["height", "width", "channel"]},
-            "state": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["state"]},
-            "actions": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["actions"]},
-        },
-        image_writer_threads=8,
-        image_writer_processes=4,
-    )
-    frames = 0
-    for i, f in enumerate(files):
-        ep = np.load(f)
-        task = str(ep["task"])
-        for t in range(len(ep["state"])):
-            ds.add_frame(
-                {
-                    "image": ep["image"][t],
-                    "wrist_image": ep["wrist_image"][t],
-                    "state": ep["state"][t],
-                    "actions": ep["actions"][t],
-                    "task": task,
-                }
-            )
-            frames += 1
-        ds.save_episode()
-        if (i + 1) % 50 == 0:
-            print(f"{i + 1}/{len(files)} episodes", flush=True)
+    out = prep_data.convert(f"{DATA}/{raw}", dataset)
     data_vol.commit()
-    return f"{len(files)} episodes, {frames} frames -> {out}"
+    return out
 
 
 @app.function(volumes=VOLUMES, timeout=60 * 60 * 3, cpu=8, memory=16384)

@@ -18,14 +18,33 @@ import pathlib
 import shutil
 
 
-def convert(raw: str, dataset: str) -> str:
+def convert(raw: str, dataset: str, shards: int = 1) -> str:
+    """npz episodes -> LeRobot dataset `dataset`; with shards > 1, into datasets <dataset>_s0..s<N-1> written by N
+    processes at once (LeRobot writes ~5 frames/s per process)."""
+    files = sorted(pathlib.Path(raw).glob("episode_*.npz"))
+    if not files:
+        raise SystemExit(f"no episode_*.npz in {raw}")
+    if shards <= 1:
+        return convert_files(files, dataset)
+    import multiprocessing
+
+    ctx = multiprocessing.get_context("spawn")  # plain processes: LeRobot's image writers need children of their own
+    procs = [ctx.Process(target=convert_files, args=(files[i::shards], f"{dataset}_s{i}")) for i in range(shards)]
+    for p in procs:
+        p.start()
+    for p in procs:
+        p.join()
+    failed = [i for i, p in enumerate(procs) if p.exitcode != 0]
+    if failed:
+        raise SystemExit(f"shards {failed} failed")
+    return f"{len(files)} episodes -> {shards} shards of {dataset}"
+
+
+def convert_files(files: list, dataset: str) -> str:
     import numpy as np
     import so101_policy as P
     from lerobot.common.datasets.lerobot_dataset import HF_LEROBOT_HOME, LeRobotDataset
 
-    files = sorted(pathlib.Path(raw).glob("episode_*.npz"))
-    if not files:
-        raise SystemExit(f"no episode_*.npz in {raw}")
     h, w, _ = np.load(files[0])["image"].shape[1:]
     repo_id = P.REPO_IDS[dataset]
     out = HF_LEROBOT_HOME / repo_id
@@ -40,20 +59,21 @@ def convert(raw: str, dataset: str) -> str:
             "state": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["state"]},
             "actions": {"dtype": "float32", "shape": (P.ACTION_DIM,), "names": ["actions"]},
         },
-        image_writer_threads=8,
-        image_writer_processes=4,
+        image_writer_threads=4,
+        image_writer_processes=2,
     )
     frames = 0
     for i, f in enumerate(files):
-        ep = np.load(f)
+        with np.load(f) as npz:  # read each array once: NpzFile decompresses the whole array on every ep[key]
+            ep = {k: npz[k] for k in ("image", "wrist_image", "state", "actions", "task")}
         task = str(ep["task"])
         for t in range(len(ep["state"])):
             ds.add_frame({"image": ep["image"][t], "wrist_image": ep["wrist_image"][t], "state": ep["state"][t],
                           "actions": ep["actions"][t], "task": task})
             frames += 1
         ds.save_episode()
-        if (i + 1) % 50 == 0:
-            print(f"{i + 1}/{len(files)} episodes", flush=True)
+        if (i + 1) % 10 == 0:
+            print(f"{dataset}: {i + 1}/{len(files)} episodes", flush=True)
     return f"{len(files)} episodes, {frames} frames -> {out}"
 
 
@@ -101,12 +121,13 @@ def main() -> None:
     c = sub.add_parser("convert")
     c.add_argument("--raw", required=True)
     c.add_argument("--dataset", required=True)
+    c.add_argument("--shards", type=int, default=1)
     n = sub.add_parser("norm-stats")
     n.add_argument("--exp-name", required=True)
     n.add_argument("--dataset", required=True)
     n.add_argument("--root", default="/workspace/data")
     a = ap.parse_args()
-    print(convert(a.raw, a.dataset) if a.cmd == "convert" else norm_stats(a.exp_name, a.dataset, a.root), flush=True)
+    print(convert(a.raw, a.dataset, a.shards) if a.cmd == "convert" else norm_stats(a.exp_name, a.dataset, a.root), flush=True)
 
 
 if __name__ == "__main__":
