@@ -38,7 +38,35 @@ REPO_IDS = {  # LeRobot dataset per recording: v1 = 3 cubes (sim/tabletop.py), v
     "v3mix": "talos/so101_place_v3_mix",    # SIM+REAL: both, real episodes repeated for a ~70/30 real/sim mix
     "v5sim": "talos/so101_place_v5_sim",    # v5 SIM training episodes (retries, pacing, fixed world)
     "v5sim_val": "talos/so101_place_v5_sim_val",  # held-out v5 episodes: validation loss only, never trained on
+    "v5real": "talos/so101_place_v5_real",  # REAL: David's v5 teleop episodes (scripts/convert_real.py)
+    "v5real_val": "talos/so101_place_v5_real_val",
+    "v5mix": "talos/so101_place_v5_mix",  # SIM+REAL: no data of its own, only the mixture's norm stats (MIXES)
 }
+# Mixtures: dataset key -> [(component dataset key, share of every batch)]. Sampled per example, so each batch is
+# ~70 % real / ~30 % sim however many episodes each side has (experiment plan, SIM+REAL).
+MIXES = {"v5mix": [("v5real", 0.7), ("v5sim", 0.3)]}
+
+
+def mixed_dataset(config, dataset: str, *, normalize: bool = True):
+    """(ConcatDataset of the mixture's components, per-example sampling weights). Every component is normalised with
+    the mixture's own norm stats (asset id = the mixture's repo id)."""
+    import torch
+    from openpi.training import data_loader as _dl
+
+    parts, weights = [], []
+    for key, share in MIXES[dataset]:
+        data = dataclasses.replace(config.data, repo_id=REPO_IDS[key],
+                                   assets=_config.AssetsConfig(asset_id=REPO_IDS[dataset]))
+        data_config = data.create(config.assets_dirs, config.model)
+        ds = _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model)
+        if normalize:
+            ds = _dl.transform_dataset(ds, data_config)
+        else:
+            ds = _dl.TransformedDataset(ds, [*data_config.repack_transforms.inputs,
+                                             *data_config.data_transforms.inputs, RemoveStrings()])
+        parts.append(ds)
+        weights.append(np.full(len(ds), share / len(ds)))
+    return torch.utils.data.ConcatDataset(parts), np.concatenate(weights)
 ACTION_DIM = 6  # shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper
 DELTA_MASK = _transforms.make_bool_mask(5, -1)  # arm joints relative, gripper absolute
 ACTION_HORIZON = 10  # 1 s of motion at 10 Hz per chunk

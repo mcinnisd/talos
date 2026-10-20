@@ -43,6 +43,7 @@ image = (
     .env({"HF_LEROBOT_HOME": f"{DATA}/lerobot", "PYTHONPATH": "/talos"})
     .add_local_file("cloud/so101_policy.py", "/talos/so101_policy.py")
     .add_local_file("cloud/train_val.py", "/talos/train_val.py")
+    .add_local_file("cloud/prep_data.py", "/talos/prep_data.py")
 )
 
 app = modal.App("talos-so101", image=image)
@@ -103,31 +104,12 @@ def convert(raw: str = "raw/sim_pick", dataset: str = "v1") -> str:
 
 @app.function(volumes=VOLUMES, timeout=60 * 60 * 3, cpu=8, memory=16384)
 def norm_stats(exp_name: str = "v1", dataset: str = "v1") -> dict:
-    """Same as openpi's scripts/compute_norm_stats.py, for our in-code config."""
-    import numpy as np
-    import so101_policy as P
-    import tqdm
-    from openpi.shared import normalize
-    from openpi.training import data_loader as _dl
+    """Same as openpi's scripts/compute_norm_stats.py, for our in-code config (mixtures too: cloud/prep_data.py)."""
+    import prep_data
 
-    config = P.train_config(exp_name, steps=1, dataset=dataset)
-    data_config = config.data.create(config.assets_dirs, config.model)
-    dataset = _dl.TransformedDataset(
-        _dl.create_torch_dataset(data_config, config.model.action_horizon, config.model),
-        [*data_config.repack_transforms.inputs, *data_config.data_transforms.inputs, P.RemoveStrings()],
-    )
-    n_batches = len(dataset) // config.batch_size
-    loader = _dl.TorchDataLoader(
-        dataset, local_batch_size=config.batch_size, num_workers=8, shuffle=False, num_batches=n_batches
-    )
-    stats = {k: normalize.RunningStats() for k in ("state", "actions")}
-    for batch in tqdm.tqdm(loader, total=n_batches):
-        for k in stats:
-            stats[k].update(np.asarray(batch[k]))
-    norm = {k: s.get_statistics() for k, s in stats.items()}
-    normalize.save(config.assets_dirs / data_config.repo_id, norm)
+    out = prep_data.norm_stats(exp_name, dataset, root=DATA)
     data_vol.commit()
-    return {k: {"mean": np.round(v.mean, 3).tolist(), "std": np.round(v.std, 3).tolist()} for k, v in norm.items()}
+    return out
 
 
 @app.function(gpu="L40S", cpu=8, memory=32768, volumes=VOLUMES, timeout=60 * 60 * 12)
@@ -164,7 +146,8 @@ def train(exp_name: str = "v1", steps: int = 5000, batch_size: int = 32, overwri
             import train_val
 
             vcfg = train_val.val_config(config, P.REPO_IDS[val_dataset], P.REPO_IDS[dataset])
-            train_val.main(config, vcfg, val_interval=val_interval, openpi_root="/openpi")
+            train_val.main(config, vcfg, val_interval=val_interval, openpi_root="/openpi",
+                           mix=dataset if dataset in P.MIXES else "")
         else:
             train_mod.main(config)
     finally:

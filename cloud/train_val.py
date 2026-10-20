@@ -12,6 +12,11 @@ Runs inside the openpi environment (Modal image or a RunPod box with openpi inst
 
     python cloud/train_val.py --exp-name sim --dataset v5sim --val-dataset v5sim_val --steps 8000 \
         --root /data --openpi /openpi
+
+A mixture key from so101_policy.MIXES (v5mix = 70 % v5real + 30 % v5sim per batch) trains on its components with a
+weighted sampler; its norm stats live under the mixture's own repo id (cloud/prep_data.py norm-stats --dataset v5mix).
+Validation for a mixture uses one component's held-out set (--val-dataset v5real_val), normalised with the mixture's
+stats.
 """
 
 from __future__ import annotations
@@ -52,8 +57,28 @@ def eval_step(config, rng, state, batch):
     return jnp.mean(model.compute_loss(rng, observation, actions, train=False))
 
 
+def mixed_loader(config, mix: str, sharding):
+    """openpi-style loader over a mixture (so101_policy.MIXES): each example is drawn from a component with its share."""
+    import numpy as np
+    import so101_policy as P
+    import torch
+    from openpi.training import config as _config
+    from openpi.training import data_loader as _dl
+
+    dataset, weights = P.mixed_dataset(config, mix)
+    sampler = torch.utils.data.WeightedRandomSampler(weights, num_samples=10**9, replacement=True,
+                                                     generator=torch.Generator().manual_seed(config.seed))
+    loader = _dl.TorchDataLoader(dataset, local_batch_size=config.batch_size // jax.process_count(), sharding=sharding,
+                                 sampler=sampler, num_workers=config.num_workers, seed=config.seed)
+    data = dataclasses.replace(config.data, repo_id=P.REPO_IDS[P.MIXES[mix][0][0]],
+                               assets=_config.AssetsConfig(asset_id=P.REPO_IDS[mix]))
+    logging.info(f"mixture {mix}: {[(k, s) for k, s in P.MIXES[mix]]}, {len(dataset)} examples, "
+                 f"weights sum {np.sum(weights):.2f}")
+    return _dl.DataLoaderImpl(data.create(config.assets_dirs, config.model), loader)
+
+
 def main(config, val_cfg=None, val_interval: int = 500, val_batches: int = 20, openpi_root: str = "/openpi",
-         on_log=None) -> None:
+         on_log=None, mix: str = "") -> None:
     T = load_openpi_train(openpi_root)
     from openpi.shared import array_typing as at  # noqa: F401  (openpi import side effects, as train.py)
     from openpi.training import checkpoints as _checkpoints
@@ -71,7 +96,8 @@ def main(config, val_cfg=None, val_interval: int = 500, val_batches: int = 20, o
     manager, resuming = _checkpoints.initialize_checkpoint_dir(
         config.checkpoint_dir, keep_period=config.keep_period, overwrite=config.overwrite, resume=config.resume)
     T.init_wandb(config, resuming=resuming, enabled=config.wandb_enabled)
-    loader = _data_loader.create_data_loader(config, sharding=data_sharding, shuffle=True)
+    loader = (mixed_loader(config, mix, data_sharding) if mix else
+              _data_loader.create_data_loader(config, sharding=data_sharding, shuffle=True))
     data_iter = iter(loader)
     batch = next(data_iter)
     val_loader = (_data_loader.create_data_loader(val_cfg, sharding=data_sharding, shuffle=False,
@@ -142,13 +168,14 @@ def cli() -> None:
     ap.add_argument("--init-from", default="")
     ap.add_argument("--overwrite", action="store_true")
     ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--num-workers", type=int, default=8)
     a = ap.parse_args()
     config = dataclasses.replace(
         P.train_config(a.exp_name, steps=a.steps, batch_size=a.batch_size, root=a.root, dataset=a.dataset,
                        init_from=a.init_from),
-        overwrite=a.overwrite, resume=a.resume, num_workers=8)
+        overwrite=a.overwrite, resume=a.resume, num_workers=a.num_workers)
     vcfg = val_config(config, P.REPO_IDS[a.val_dataset], P.REPO_IDS[a.dataset]) if a.val_dataset else None
-    main(config, vcfg, a.val_interval, a.val_batches, a.openpi)
+    main(config, vcfg, a.val_interval, a.val_batches, a.openpi, mix=a.dataset if a.dataset in P.MIXES else "")
 
 
 if __name__ == "__main__":
