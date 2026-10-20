@@ -101,8 +101,10 @@ def main(config, val_cfg=None, val_interval: int = 500, val_batches: int = 20, o
               _data_loader.create_data_loader(config, sharding=data_sharding, shuffle=True))
     data_iter = iter(loader)
     batch = next(data_iter)
-    val_loader = (_data_loader.create_data_loader(val_cfg, sharding=data_sharding, shuffle=False,
-                                                  num_batches=val_batches) if val_cfg else None)
+    # Few workers for validation: every loader worker holds its own copy of the datasets, and the pods' 50 GB RAM
+    # must also take the ~11 GB host copy made at each checkpoint (a mixture run was OOM-killed at step 1000).
+    val_loader = (_data_loader.create_data_loader(dataclasses.replace(val_cfg, num_workers=2), sharding=data_sharding,
+                                                  shuffle=False, num_batches=val_batches) if val_cfg else None)
 
     state, state_sharding = T.init_train_state(config, init_rng, mesh, resume=resuming)
     jax.block_until_ready(state)

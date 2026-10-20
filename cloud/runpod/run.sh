@@ -32,6 +32,6 @@ for p in "${pids[@]}"; do wait "$p"; done
 [ "$SIM" = 0 ] || [ -f /root/lerobot/sim_shards.done ] || { echo "sim conversion failed"; exit 1; }
 prep norm-stats --exp-name "$MODEL" --dataset "$TRAIN" --root /workspace/data
 $PY /workspace/talos/cloud/train_val.py --exp-name "$MODEL" --dataset "$TRAIN" --val-dataset "$VAL" \
-  --steps "$STEPS" --root /workspace/data --openpi /workspace/openpi --num-workers 8 \
+  --steps "$STEPS" --root /workspace/data --openpi /workspace/openpi --num-workers ${WORKERS:-8} \
   2>&1 | tee -a /workspace/logs/train_$MODEL.log
 echo "TRAINING DONE: $MODEL $STEPS steps"
