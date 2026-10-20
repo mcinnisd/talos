@@ -145,7 +145,7 @@ def train_config(exp_name: str, steps: int, batch_size: int = 32, root: str = "/
         num_train_steps=steps,
         batch_size=batch_size,
         save_interval=1000,
-        keep_period=1000,  # openpi keeps only the latest checkpoint plus multiples of this
+        keep_period=2000,  # openpi keeps only the latest checkpoint plus multiples of this (~11 GB each)
         log_interval=50,
         assets_base_dir=f"{root}/assets",
         checkpoint_base_dir=f"{root}/checkpoints",

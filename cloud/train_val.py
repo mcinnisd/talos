@@ -66,7 +66,8 @@ def mixed_loader(config, mix: str, sharding):
     from openpi.training import data_loader as _dl
 
     dataset, weights = P.mixed_dataset(config, mix)
-    sampler = torch.utils.data.WeightedRandomSampler(weights, num_samples=10**9, replacement=True,
+    # num_samples bounds one pass (the loader restarts it); 10**9 drew an 8 GB index tensor and got OOM-killed
+    sampler = torch.utils.data.WeightedRandomSampler(weights, num_samples=len(weights), replacement=True,
                                                      generator=torch.Generator().manual_seed(config.seed))
     loader = _dl.TorchDataLoader(dataset, local_batch_size=config.batch_size // jax.process_count(), sharding=sharding,
                                  sampler=sampler, num_workers=config.num_workers, seed=config.seed)
