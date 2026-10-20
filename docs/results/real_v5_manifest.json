@@ -150,7 +150,7 @@
   },
   "real_v5_evening1": {
    "lighting": "evening / sunset",
-   "episodes": 21,
+   "episodes": 22,
    "use": [
     1,
     2,
@@ -171,7 +171,8 @@
     17,
     18,
     19,
-    20
+    20,
+    21
    ],
    "exclude": {
     "0": "accidental 0.5 s recording (14 frames) (reviewed 2026-10-19)"
@@ -182,16 +183,17 @@
     7,
     14,
     16,
-    19
+    19,
+    21
    ],
    "loop_hz": [
-    29.3,
+    27.2,
     29.8
    ]
   }
  },
  "totals": {
-  "usable_episodes": 99,
-  "recovery_episodes": 19
+  "usable_episodes": 100,
+  "recovery_episodes": 20
  }
 }
