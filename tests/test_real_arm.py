@@ -30,7 +30,13 @@ def test_joint_offsets_map_folded_rest_to_sim_stops():
 
 def test_gripper_map_clamps_to_0_100():
     g = GripperMap()
-    assert g.to_pct(-0.175) == 0.0 and g.to_pct(5.0) == 100.0
+    assert g.to_pct(-0.5) == 0.0 and g.to_pct(5.0) == 100.0
+
+
+def test_gripper_map_matches_the_arm_check():
+    g = GripperMap()
+    assert abs(g.to_rad(2.8) - (-0.175)) < 0.01  # shut on nothing -> sim closed limit
+    assert abs(g.to_rad(18.2) - 0.188) < 0.01  # jaws touching a 28.6 mm block -> sim pinch
 
 
 def test_command_is_rate_limited():

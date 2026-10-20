@@ -41,8 +41,10 @@ JOINT_OFFSETS_DEG = np.array([-14.8, -0.3, -7.5, -3.5, 0.0])
 class GripperMap:
     """Linear map between sim gripper radians and LeRobot 0-100."""
 
-    pct_per_rad: float = 100.0 / np.radians(100.0)  # UNVERIFIED guess: sim 100 deg == 100 %
-    pct_at_zero: float = 0.0
+    # Checked on the arm 2026-10-20: 1 % = 1.354 servo deg; jaws touching a 28.6 mm block (~18.2 %) = sim pinch
+    # 0.188 rad; shut on nothing (2.8 %) -> -0.176 rad, the sim's closed limit. Same map as scripts/convert_real.py.
+    pct_per_rad: float = float(1 / np.radians(1.354))
+    pct_at_zero: float = 10.24
 
     def to_pct(self, q: float) -> float:
         return float(np.clip(self.pct_at_zero + self.pct_per_rad * q, 0.0, 100.0))
