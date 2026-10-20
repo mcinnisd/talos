@@ -65,7 +65,7 @@ def to_uint8(t) -> np.ndarray:
     return a
 
 
-def convert(root: Path, out: Path, scene, wrist, limit: int | None = None) -> tuple[int, int]:
+def convert(root: Path, out: Path, scene, wrist, limit: int | None = None, manifest: dict | None = None) -> tuple[int, int]:
     from lerobot.datasets.lerobot_dataset import LeRobotDataset
 
     log = {}
@@ -77,8 +77,14 @@ def convert(root: Path, out: Path, scene, wrist, limit: int | None = None) -> tu
     ep_col = np.asarray(ds.hf_dataset["episode_index"])
     kept = skipped = 0
     for ep in range(ds.num_episodes if limit is None else min(limit, ds.num_episodes)):
-        rec = log.get(ep, {})
-        if rec.get("exclude"):
+        rec = dict(log.get(ep, {}))
+        if manifest is not None:  # the reviewed manifest decides: use list, recovery_done, lighting
+            if ep not in manifest["use"]:
+                skipped += 1
+                continue
+            rec["recovery_done"] = ep in manifest["recovery_done"]
+            rec["lighting"] = manifest["lighting"]
+        elif rec.get("exclude"):
             skipped += 1
             continue
         idx = np.flatnonzero(ep_col == ep)
@@ -109,15 +115,19 @@ def main() -> None:
     ap.add_argument("--calib", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--limit", type=int, default=None, help="first N episodes per dataset (for a quick check)")
+    ap.add_argument("--manifest", type=Path, default=None, help="docs/results/real_v5_manifest.json (reviewed use list)")
     a = ap.parse_args()
     cal = json.loads(a.calib.read_text())
     scene, wrist = image_fn(cal["scene"]["K"], cal["scene"]["dist"]), image_fn(cal["wrist"]["K"], cal["wrist"]["dist"])
     a.out.mkdir(parents=True, exist_ok=True)
+    sessions = json.loads(a.manifest.read_text())["sessions"] if a.manifest else None
     total = [0, 0]
     for root in a.datasets:
         if root.name in ("real_lamp1", "realep1", "real_lamp2", "speedtest") or root.name.startswith("dryrun"):
             raise SystemExit(f"{root.name} is excluded from training")
-        k, s = convert(root, a.out, scene, wrist, a.limit)
+        if sessions is not None and root.name not in sessions:
+            raise SystemExit(f"{root.name} is not in the manifest")
+        k, s = convert(root, a.out, scene, wrist, a.limit, sessions[root.name] if sessions else None)
         total[0] += k
         total[1] += s
     print(f"done: {total[0]} episodes -> {a.out} ({total[1]} excluded)")
