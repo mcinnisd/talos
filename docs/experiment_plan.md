@@ -182,3 +182,16 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   at step 8000** (David, for budget; REAL's validation loss bottomed near step 1500 and drifts up slightly after,
   so more steps mostly help the sim-data models). Checkpoints at 2k/4k/6k/8k. Reported at step 8000. SIM and
   SIM+REAL restarted at 14:38 UTC after an out-of-RAM crash at their step-1000 checkpoint.
+- 2026-11-16 (David approved, before any scored real-arm run; review: https://claude.ai/artifact/6wsHfxkHc9fthDfht26Usa).
+  **Real test protocol changed**; the 20 frozen layouts are unchanged. (1) Interleaved: each layout is set up once and
+  every model runs on it before the next layout, blocks put back on the same outlines between models, in a random
+  order per layout (`robot/run_policy.py` with several URLs; the seed is saved in run.json). Before: one full run per
+  model, so each model saw a separately rebuilt layout, at a different time and light. (2) Blind: the screen shows
+  "model A / B / ..."; the label goes only to results.jsonl. (3) Stage scores instead of placed / grasped / neither:
+  never reached the target, reached, lifted, over the bowl but ended outside, placed; plus lifted a wrong block and
+  wrong block in the bowl. "Placed" and "grasped" keep their old meanings (grasped = lifted or better). (4) A fourth
+  policy, REAL at step 2000, runs beside the three at step 8000: REAL's validation loss was lowest near step 1500, so
+  step 8000 alone would report it past its best. The step-8000 numbers stay the primary comparison. (5) Each trial
+  saves the raw scene frame at its start and end. (6) Analysis (`scripts/score_real_test.py`): Wilson 95 % intervals
+  per model and exact paired sign tests per layout; a second attempt per layout for any two models within 15 points
+  (as planned on 2026-10-10 with "20 more layouts").

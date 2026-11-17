@@ -28,8 +28,21 @@ and the 224 images each query sent) and a line in <out>/results.jsonl.
     ~/lerobot-venv/bin/python ~/talos/robot/run_policy.py mock --dry-run --layouts 1-3
     # dry run against the served model (arm still mocked: checks images, latency, chunks)
     ~/lerobot-venv/bin/python ~/talos/robot/run_policy.py wss://...modal.host --dry-run --label SIM --layouts 1
-    # the real test
+    # the real test, one model
     ~/lerobot-venv/bin/python ~/talos/robot/run_policy.py wss://...modal.host --label SIM --layouts 1-20
+    # the scored comparison: several models, interleaved and blind (experiment plan, Changes 2026-11-17)
+    ~/lerobot-venv/bin/python ~/talos/robot/run_policy.py wss://a wss://b wss://c wss://d \
+        --labels SIM,SIMREAL,REAL,REAL2K --layouts 1-20
+
+With several URLs every layout is set up once and each model runs on it before the next layout, in a random order
+per layout (--seed, saved in run.json). The terminal and the live view only say "model A / B / ...": which model
+that is goes to results.jsonl, not the screen, so the score is given blind (--no-blind prints the labels).
+Between models the blocks go back on the same outlines. Each trial also saves the raw scene frame at the start and
+the end (<trial>_start.png / _end.png): the record of where the blocks really were. Score keys follow the task's
+stages: n = never reached the target, r = reached it (touched / jaws around it) but no lift, g = lifted it,
+o = got it over the bowl but it ended outside, p = placed (target resting in the bowl, other blocks still on the
+desk); w = lifted a wrong block, x = put a wrong block in the bowl. --resume <run dir> continues a run that
+stopped part-way (same --labels, fresh URLs): finished trials are skipped and the order is the same.
 """
 
 from __future__ import annotations
@@ -59,7 +72,11 @@ JUMP_RAD = np.radians(30.0)
 TIME_LIMIT_S = 30.0
 REST_SIM = np.radians([3.2, -104.0, 85.9, 65.5, -3.4, 2.5])  # = sim/pickworld.py V5_REST (the real folded rest)
 FOLD_SPEED = 0.5  # rad/s per joint when folding back between trials
-SCORES = {"p": "placed", "g": "grasped", "n": "neither"}
+SCORES = {"p": "placed", "o": "over_bowl", "g": "grasped", "r": "reached", "n": "neither",
+          "w": "wrong_grasped", "x": "wrong_placed"}
+STAGE = {"neither": 0, "reached": 1, "grasped": 2, "over_bowl": 3, "placed": 4}  # wrong-block scores have no stage
+SCORE_HELP = ("n = never reached the target, r = reached it, g = lifted it, o = over the bowl but ended outside, "
+              "p = placed; w = lifted a wrong block, x = wrong block in the bowl")
 
 
 # --------------------------------------------------------------------------- robot side
@@ -117,6 +134,67 @@ def opencv_cams():
 
 
 # --------------------------------------------------------------------------- policy side
+
+
+class ReconnectingPolicy:
+    """PolicyClient that reconnects once when the socket has gone away. In an interleaved run a model's connection
+    sits idle for minutes while the others take their turns, and a tunnel may drop it meanwhile."""
+
+    def __init__(self, url: str, connect=None):
+        if connect is None:
+            from sim.policy_client import PolicyClient as connect
+        self.url, self._connect = url, connect
+        self._client = connect(url)
+        self.metadata = self._client.metadata
+        self.reconnects = 0
+
+    def infer(self, obs: dict) -> dict:
+        try:
+            return self._client.infer(obs)
+        except RuntimeError:  # the server answered with a traceback: a real error, not a lost connection
+            raise
+        except Exception:  # noqa: BLE001 - closed socket, timeout, reset
+            try:
+                self._client.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._client = self._connect(self.url)
+            self.reconnects += 1
+            return self._client.infer(obs)
+
+    def close(self) -> None:
+        self._client.close()
+
+
+def schedule(layout_ids: list[int], n_models: int, attempts: int = 1, seed: int = 0) -> list[dict]:
+    """Trial order for an interleaved run: layout by layout, and within a layout (and attempt) every model once, in an
+    order drawn from (seed, layout id, attempt). `slot` is the position in that order (0 = "model A"): it is what
+    the screen shows, and it says nothing about which model is running."""
+    out = []
+    for lid in layout_ids:
+        for att in range(attempts):
+            order = np.random.default_rng([int(seed), int(lid), att]).permutation(n_models)
+            out += [{"layout": int(lid), "attempt": att, "slot": slot, "model": int(m)} for slot, m in enumerate(order)]
+    return out
+
+
+def finished_trials(out: Path) -> set[tuple]:
+    """(layout, label, attempt) of every trial in <out>/results.jsonl that has a score and was not redone."""
+    done, path = set(), out / "results.jsonl"
+    if path.exists():
+        for line in path.read_text().splitlines():
+            r = json.loads(line)
+            if not r.get("redo") and r.get("score") and r.get("layout") is not None:
+                done.add((r["layout"], r.get("label", ""), r.get("attempt", 0)))
+    return done
+
+
+def save_frame(path: Path, obs: dict) -> None:
+    """The raw scene frame (640x480, as the camera gave it) as a PNG: the record of the layout as it really was."""
+    if "front" in obs:
+        import cv2
+
+        cv2.imwrite(str(path), cv2.cvtColor(np.asarray(obs["front"]), cv2.COLOR_RGB2BGR))
 
 
 class MockPolicy:
@@ -278,6 +356,11 @@ class Runner:
 
     def clock(self) -> float:
         return time.perf_counter() - self.t0
+
+    def use(self, client) -> None:
+        """Route the next queries to `client` (interleaved runs switch model between trials, never inside one)."""
+        assert not self.worker.busy
+        self.client = self.worker.client = client
 
     def hold(self) -> None:
         """Command the measured pose (stops the servos where they are)."""
@@ -471,8 +554,14 @@ def save_trial(out: Path, name: str, result: dict) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("url", help="policy server ws(s)://... (the POLICY_URL serve prints), or 'mock'")
+    ap.add_argument("url", nargs="+", help="policy server ws(s)://... (the POLICY_URL serve prints), or 'mock'; "
+                    "several = an interleaved comparison (every model on each layout, random order)")
     ap.add_argument("--label", default="", help="model under test, e.g. SIM / SIMREAL / REAL (goes in the logs)")
+    ap.add_argument("--labels", default="", help="with several URLs: their labels in the same order, comma separated")
+    ap.add_argument("--attempts", type=int, default=1, help="attempts per model on each layout")
+    ap.add_argument("--seed", type=int, default=None, help="order of the models per layout (default: from the clock)")
+    ap.add_argument("--no-blind", action="store_true", help="several URLs: show which model is running")
+    ap.add_argument("--resume", type=Path, default=None, help="run folder to continue (skips its finished trials)")
     ap.add_argument("--layouts", default="1-20", help="frozen test layouts to run, e.g. 1-20 or 3,7")
     ap.add_argument("--prompt", default=None, help="free prompt instead of the test layouts")
     ap.add_argument("--dry-run", action="store_true", help="MockFollower instead of the follower: no servo moves")
@@ -490,24 +579,46 @@ def main() -> None:
     args = ap.parse_args()
     if args.fake_cams and not args.dry_run:
         ap.error("--fake-cams needs --dry-run")
+    urls = args.url
+    labels = [x.strip() for x in args.labels.split(",") if x.strip()] or ([args.label] if len(urls) == 1 else [])
+    if len(labels) != len(urls) or len(set(labels)) != len(labels):
+        ap.error(f"{len(urls)} URLs need {len(urls)} different --labels (got {labels})")
+    multi = len(urls) > 1
+    blind = multi and not args.no_blind
+    if multi and args.prompt:
+        ap.error("--prompt runs one model")
 
+    old = json.loads((args.resume.expanduser() / "run.json").read_text()) if args.resume else None
+    if old is not None and sorted(old.get("labels", [])) != sorted(labels):
+        ap.error(f"--resume: that run had labels {old.get('labels')}")
+    seed = old["seed"] if old is not None else args.seed if args.seed is not None else int(time.time()) % 100000
+    if old is not None:  # the order was drawn over the models as that run listed them
+        urls = [urls[labels.index(x)] for x in old["labels"]]
+        labels = list(old["labels"])
     layouts = load_layouts()
     if args.prompt:
-        trials = [(None, args.prompt)]
+        trials = [{"L": None, "prompt": args.prompt, "model": 0, "slot": 0, "attempt": 0}]
     else:
-        trials = [(layouts[i], layouts[i]["prompt"]) for i in parse_layouts(args.layouts)]
-    run_name = time.strftime("%Y%m%d-%H%M%S") + (f"_{args.label}" if args.label else "")
-    run_name += "_dry" if args.dry_run else ""
-    out = args.out.expanduser() / run_name
+        trials = [{**t, "L": layouts[t["layout"]], "prompt": layouts[t["layout"]]["prompt"]}
+                  for t in schedule(parse_layouts(args.layouts), len(urls), args.attempts, seed)]
+    if old is not None:
+        out, run_name = args.resume.expanduser(), old["run"]
+        done = finished_trials(out)
+        trials = [t for t in trials if (t["layout"], labels[t["model"]], t["attempt"]) not in done]
+        print(f"resuming {run_name}: {len(done)} trials already scored, {len(trials)} to go", flush=True)
+    else:
+        run_name = time.strftime("%Y%m%d-%H%M%S") + ("_" + "+".join(labels) if any(labels) else "")
+        run_name += "_dry" if args.dry_run else ""
+        out = args.out.expanduser() / run_name
     out.mkdir(parents=True, exist_ok=True)
+    if not trials:
+        print("nothing left to run")
+        return
 
-    if args.url == "mock":
-        client = MockPolicy(jump_at=args.mock_jump_at)
-    else:
-        from sim.policy_client import PolicyClient
-
-        client = PolicyClient(args.url)
-    print("server:", client.metadata, flush=True)
+    clients = [MockPolicy(jump_at=args.mock_jump_at) if u == "mock" else ReconnectingPolicy(u) for u in urls]
+    client = clients[0]
+    for c in (clients if not blind else []):
+        print("server:", c.metadata, flush=True)
 
     if args.dry_run:
         cams = None
@@ -525,25 +636,37 @@ def main() -> None:
         connect_robot(robot)
     view, scene_cam = MjpegServer(args.port), SceneCamera(args.calib)
     print(f"view: http://talos.local:{args.port}/   results: {out}", flush=True)
-    header = {"run": run_name, "label": args.label, "url": args.url, "server": str(client.metadata),
+    header = {"run": run_name, "label": labels[0] if not multi else "", "labels": labels, "url": urls,
+              "server": [str(c.metadata) for c in clients], "seed": seed, "blind": blind, "attempts": args.attempts,
               "dry_run": args.dry_run, "mode": args.mode, "execute": args.execute, "time_limit_s": args.time_limit,
               "vmax": args.vmax, "max_step": args.max_step}
-    (out / "run.json").write_text(json.dumps(header, indent=1))
+    (out / ("run.json" if old is None else f"run_resumed_{int(time.time())}.json")).write_text(
+        json.dumps(header, indent=1))
 
     runner = None
     try:
         with Keys() as keys:
             runner = Runner(robot, client, args, keys, view, scene_cam)
-            print("warming up the policy (first call compiles)...", flush=True)
-            print(f"   round trip {runner.warm_up(trials[0][1]):.1f} s", flush=True)
+            print(f"warming up {len(clients)} polic{'ies' if multi else 'y'} (first call compiles)...", flush=True)
+            for c in clients:
+                runner.use(c)
+                print(f"   round trip {runner.warm_up(trials[0]['prompt']):.1f} s", flush=True)
             i = 0
             while i < len(trials) and not runner.quit:
-                L, prompt = trials[i]
+                T = trials[i]
+                L, prompt, label = T["L"], T["prompt"], labels[T["model"]]
+                who = f"model {chr(65 + T['slot'])}" if blind else label
                 name = f"layout_{L['id']:02d}" if L else f"prompt_{i:02d}"
+                if multi:
+                    name += f"_{chr(65 + T['slot'])}" + (f"_try{T['attempt'] + 1}" if args.attempts > 1 else "")
                 print("\n" + ("\n".join(card_lines(L)) if L else f'prompt: "{prompt}"'))
-                print("   set it up with the arm at rest (outlines in the view), then Enter = run, s = skip, q = quit",
-                      flush=True)
-                k = runner.idle(L, "set up, then Enter")
+                if multi:
+                    print(f"   trial {i + 1} of {len(trials)}: {who} ({T['slot'] + 1} of {len(clients)} on this layout"
+                          + (f", attempt {T['attempt'] + 1}" if args.attempts > 1 else "") + ")", flush=True)
+                print("   set it up with the arm at rest (outlines in the view), then Enter = run, s = skip, q = quit"
+                      if T["slot"] == 0 and T["attempt"] == 0 else
+                      "   put the blocks back on the same outlines, then Enter = run, s = skip, q = quit", flush=True)
+                k = runner.idle(L, f"{who}: set up, then Enter" if multi else "set up, then Enter")
                 if k == "q":
                     break
                 if k == "s":
@@ -551,27 +674,43 @@ def main() -> None:
                     continue
                 if k not in ("\n", "\r"):
                     continue
+                runner.use(clients[T["model"]])
+                if multi:  # the connection may have sat idle through the other models' turns: wake it with the arm still
+                    try:
+                        runner.warm_up(prompt)
+                    except RuntimeError as e:
+                        print(f"   {who} did not answer ({str(e)[:200]}). Enter = try again, s = skip, q = quit",
+                              flush=True)
+                        continue
+                runner.tick.refresh()
+                save_frame(out / f"{name}_start.png", runner.tick.obs)
                 print(f"   running ({args.time_limit:.0f} s limit). space = freeze, Enter = end, q = quit", flush=True)
                 res = runner.trial(prompt, L, out / f"{name}.mp4")
+                runner.tick.refresh()
+                save_frame(out / f"{name}_end.png", runner.tick.obs)
                 print(f"   ended: {res['end']} after {res['duration_s']:.1f} s ({res['motion_s']:.1f} s of motion); "
                       f"{res['queries']} queries, round trip median {res['latency_ms_median']:.0f} ms; "
                       f"loop {res['loop_hz']} Hz, video {res['video_fps']} fps; "
                       f"freezes: {len(res['auto_freezes'])} auto, {res['hand_freezes']} by hand", flush=True)
                 k = None
                 if not runner.quit:
-                    print("   score: p = grasped + placed, g = grasped only, n = neither, Enter = later from the video, "
-                          "r = redo this layout, q = quit", flush=True)
-                    k = runner.idle(L, "score: p / g / n / Enter")
+                    print(f"   score: {SCORE_HELP};\n   Enter = later from the video, d = redo this trial (same model), "
+                          "q = quit", flush=True)
+                    while (k := runner.idle(L, "score: n r g o p / w x")) not in (*SCORES, "\n", "\r", "d", "q"):
+                        pass
                 runner.quit = runner.quit or k == "q"
-                redo = k == "r"
-                res.update({**{x: header[x] for x in ("run", "label", "mode", "execute")}, "trial": name,
-                            "layout": L["id"] if L else None, "prompt": prompt, "score": SCORES.get(k),
+                redo = k == "d"
+                score = SCORES.get(k)
+                res.update({**{x: header[x] for x in ("run", "mode", "execute")}, "label": label, "trial": name,
+                            "layout": L["id"] if L else None, "prompt": prompt, "score": score,
+                            "stage": STAGE.get(score), "slot": T["slot"], "attempt": T["attempt"], "blind": blind,
                             "redo": redo, "time": time.time()})
                 if redo:  # keep the discarded attempt's files under another name
-                    video = out / f"{name}.mp4"
-                    name = res["trial"] = f"{name}_redo{int(time.time())}"
-                    if video.exists():
-                        video.rename(out / f"{name}.mp4")
+                    old_name, name = name, f"{name}_redo{int(time.time())}"
+                    res["trial"] = name
+                    for ext in (".mp4", "_start.png", "_end.png"):
+                        if (out / f"{old_name}{ext}").exists():
+                            (out / f"{old_name}{ext}").rename(out / f"{name}{ext}")
                 save_trial(out, name, res)
                 if runner.quit:
                     break
@@ -601,7 +740,8 @@ def main() -> None:
         finally:
             robot.disconnect()
             view.close()
-            client.close()
+            for c in clients:
+                c.close()
             print(f"results: {out}", flush=True)
 
 

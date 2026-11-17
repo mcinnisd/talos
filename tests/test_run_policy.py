@@ -1,5 +1,6 @@
 """robot/run_policy.py and robot/layout_overlay.py offline: MockFollower, grey frames, a mock policy over a real websocket."""
 
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -176,3 +177,84 @@ def test_overlay_projection():
             assert (uv[:, 0] > 80).all() and (uv[:, 0] < 560).all() and (uv[:, 1] > 0).all() and (uv[:, 1] < 480).all()
     img = draw_layout(np.zeros((480, 640, 3), np.uint8), cam, load_layouts()[1])
     assert img.any()
+
+
+def test_schedule_runs_every_model_once_per_layout_in_a_seeded_order():
+    s = R.schedule([3, 7, 9, 12], n_models=4, attempts=2, seed=5)
+    assert len(s) == 4 * 4 * 2
+    assert [t["layout"] for t in s] == [x for lid in (3, 7, 9, 12) for x in [lid] * 8]  # layout by layout
+    for lid in (3, 7, 9, 12):
+        for att in (0, 1):
+            block = [t for t in s if t["layout"] == lid and t["attempt"] == att]
+            assert sorted(t["model"] for t in block) == [0, 1, 2, 3] and [t["slot"] for t in block] == [0, 1, 2, 3]
+    assert s == R.schedule([3, 7, 9, 12], 4, 2, seed=5)  # same seed, same order (a resumed run relies on it)
+    orders = {tuple(t["model"] for t in s if t["layout"] == lid and t["attempt"] == 0) for lid in (3, 7, 9, 12)}
+    assert len(orders) > 1  # the order changes from layout to layout: the slot letter doesn't name a model
+    assert R.schedule([3, 7], 4, 1, seed=5) == [t for t in R.schedule([3, 7, 9], 4, 1, seed=5) if t["layout"] != 9]
+
+
+def test_finished_trials_skips_redone_and_unscored(tmp_path):
+    rows = [{"layout": 1, "label": "SIM", "attempt": 0, "score": "placed", "redo": False},
+            {"layout": 1, "label": "REAL", "attempt": 0, "score": None, "redo": False},  # to be scored from video
+            {"layout": 2, "label": "SIM", "attempt": 0, "score": "grasped", "redo": True},
+            {"layout": 2, "label": "SIM", "attempt": 1, "score": "wrong_placed", "redo": False}]
+    (tmp_path / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert R.finished_trials(tmp_path) == {(1, "SIM", 0), (2, "SIM", 1)}
+    assert R.finished_trials(tmp_path / "nowhere") == set()
+
+
+def test_reconnecting_policy_reconnects_once_and_passes_server_errors_on():
+    made = []
+
+    class Flaky:
+        metadata = {"m": 1}
+
+        def __init__(self, url):
+            self.dead = len(made) == 0  # the first connection has gone away
+            made.append(self)
+
+        def infer(self, obs):
+            if self.dead:
+                raise ConnectionError("closed")
+            if obs.get("bad"):
+                raise RuntimeError("policy server error: traceback")
+            return {"actions": np.zeros((10, 6))}
+
+        def close(self):
+            pass
+
+    p = R.ReconnectingPolicy("ws://x", connect=Flaky)
+    assert p.infer({})["actions"].shape == (10, 6) and p.reconnects == 1 and len(made) == 2
+    with pytest.raises(RuntimeError):
+        p.infer({"bad": True})
+    assert len(made) == 2  # a server-side error is not a reason to reconnect
+
+
+def test_stage_scores_are_ordered_and_wrong_block_has_no_stage():
+    assert [R.STAGE[R.SCORES[k]] for k in "nrgop"] == [0, 1, 2, 3, 4]
+    assert R.STAGE.get(R.SCORES["w"]) is None and R.STAGE.get(R.SCORES["x"]) is None
+
+
+def test_score_real_test_summary_and_pairs(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("score", "scripts/score_real_test.py")
+    S = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(S)
+    rows = []
+    for lid in range(1, 11):  # A places on every layout, B only on the first two; one redo and one unscored row
+        rows.append({"layout": lid, "label": "A", "attempt": 0, "score": "placed", "redo": False})
+        rows.append({"layout": lid, "label": "B", "attempt": 0, "score": "placed" if lid <= 2 else "wrong_placed",
+                     "redo": False})
+    rows += [{"layout": 1, "label": "B", "attempt": 0, "score": "neither", "redo": True},
+             {"layout": 2, "label": "B", "attempt": 0, "score": None, "redo": False}]
+    (tmp_path / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    loaded = S.load([tmp_path])
+    s = S.summarise(loaded)
+    assert s["A"]["placed"]["k"] == 10 and s["B"]["n"] == 10 and s["B"]["placed"]["k"] == 2
+    assert s["B"]["wrong_block"]["k"] == 8 and s["B"]["reached"]["k"] == 2  # a wrong block is below every stage
+    (p,) = S.paired(loaded)
+    assert (p["placed_only_a"], p["placed_only_b"], p["n"]) == (8, 0, 10) and p["p_placed"] < 0.01
+    lo, hi = S.wilson(77, 100)
+    assert abs(lo - 0.68) < 0.01 and abs(hi - 0.84) < 0.01
+    assert S.sign_test(0, 0) == 1.0 and S.sign_test(5, 5) == 1.0
