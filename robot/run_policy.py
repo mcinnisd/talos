@@ -82,90 +82,15 @@ SCORE_HELP = ("n = never reached the target, r = reached it, g = lifted it, o = 
 # --------------------------------------------------------------------------- robot side
 
 
-CAMERA_GRACE_S = 1.0  # a camera may stall this long (its last frame is reused) before it counts as lost
-
-
-class CameraLost(RuntimeError):
-    def __init__(self, names: list[str]):
-        super().__init__(f"camera lost: {', '.join(names)}")
-        self.names = names
-
-
-class SafeCamera:
-    """Wraps a LeRobot camera so a failed read never raises: it returns the last good frame and records how long
-    the camera has been down. The wrist camera's cable drops out now and then (2026-11-17); before this, one
-    dropout ended the whole run. reconnect() reopens it once it is back on USB."""
-
-    def __init__(self, cam, clock=time.perf_counter):
-        self.cam, self.clock = cam, clock
-        self.last, self.t_ok, self.error = None, clock(), None
-
-    def __getattr__(self, name):  # config, connect, is_connected, ... pass through
-        return getattr(self.cam, name)
-
-    def read_latest(self, *args, **kw):
-        try:
-            frame = self.cam.read_latest(*args, **kw)
-        except Exception as e:  # noqa: BLE001 - any read failure: reuse the last frame, report via down_s
-            self.error = f"{e.__class__.__name__}: {e}"
-            return self.last if self.last is not None else np.full((480, 640, 3), 128, np.uint8)
-        self.last, self.t_ok, self.error = frame, self.clock(), None
-        return frame
-
-    @property
-    def down_s(self) -> float:
-        return self.clock() - self.t_ok
-
-    def disconnect(self) -> None:
-        try:
-            self.cam.disconnect()
-        except Exception:  # noqa: BLE001, S110 - a dropped camera is already closed; never block the servo bus
-            pass
-
-    def reconnect(self) -> bool:
-        """Close and reopen. False if the device is still missing or won't stream."""
-        for close in ("disconnect", "_cleanup_resources"):
-            try:
-                getattr(self.cam, close)()
-            except Exception:  # noqa: BLE001, S110 - it is already broken; we only want it closed
-                pass
-        path = getattr(getattr(self.cam, "config", None), "index_or_path", None)
-        if isinstance(path, (str, Path)) and not Path(path).exists():
-            return False
-        try:
-            self.cam.connect()
-            self.read_latest()
-        except Exception as e:  # noqa: BLE001
-            self.error = f"{e.__class__.__name__}: {e}"
-            return False
-        return self.error is None
-
-
 class TickRobot:
     """Reads the robot once per tick; RealArm sees that reading instead of reading motors and cameras again."""
 
     def __init__(self, robot):
         self.robot, self.obs = robot, {}
-        cams = getattr(robot, "cameras", None) or {}
-        for name, cam in cams.items():
-            if not isinstance(cam, SafeCamera):
-                cams[name] = SafeCamera(cam)
-        self.cameras: dict[str, SafeCamera] = cams
 
-    def lost(self) -> list[str]:
-        return [n for n, c in self.cameras.items() if c.down_s > CAMERA_GRACE_S]
-
-    def refresh(self, need_cams: bool = True) -> dict:
-        """Read motors and cameras. Motors are always fresh in self.obs; if a camera has been down longer than
-        CAMERA_GRACE_S and need_cams, raises CameraLost (after updating self.obs)."""
+    def refresh(self) -> dict:
         self.obs = self.robot.get_observation()
-        if need_cams and (lost := self.lost()):
-            raise CameraLost(lost)
         return self.obs
-
-    def reconnect_lost(self) -> list[str]:
-        """Try once to reopen every lost camera; returns the ones still down."""
-        return [n for n in self.lost() if not self.cameras[n].reconnect()]
 
     def get_observation(self) -> dict:
         return self.obs
@@ -507,12 +432,7 @@ class Runner:
                 if k in ("\n", "\r"):
                     end = "stopped by hand"
                     break
-                try:
-                    self.tick.refresh()
-                except CameraLost as e:
-                    end = str(e)
-                    print(f"\n!! {e}: trial stopped (it will be redone)", flush=True)
-                    break
+                self.tick.refresh()
                 t = self.clock() - t_start
                 if k == " ":
                     if frozen:
@@ -596,7 +516,7 @@ class Runner:
 
     def fold_back(self, q_goal: np.ndarray) -> bool:
         """Move slowly to q_goal (the trial's start pose). space pauses, q abandons. True if it got there."""
-        self.tick.refresh(need_cams=False)
+        self.tick.refresh()
         cmd = self.arm.state().copy()
         paused, t_end = False, time.perf_counter() + 20
         while time.perf_counter() < t_end:
@@ -609,11 +529,11 @@ class Runner:
                 paused = not paused
                 print("   paused (space = continue)" if paused else "   continuing", flush=True)
                 if paused:
-                    self.tick.refresh(need_cams=False)
+                    self.tick.refresh()
                     self.hold()
                 else:
                     cmd = self.arm.state().copy()
-            self.tick.refresh(need_cams=False)
+            self.tick.refresh()
             if not paused:
                 cmd = cmd + np.clip(q_goal - cmd, -FOLD_SPEED / CONTROL_HZ, FOLD_SPEED / CONTROL_HZ)
                 self.arm.command(cmd)
@@ -624,23 +544,10 @@ class Runner:
         return False
 
     def idle(self, L: dict | None, status: str) -> str:
-        """Hold still and keep the live view going until a key arrives; returns it. A lost camera is reopened
-        every 3 s meanwhile (the arm needs no camera to hold)."""
-        t_retry, said = 0.0, None
+        """Hold still and keep the live view going until a key arrives; returns it."""
         while (k := self.keys.get()) is None:
-            self.tick.refresh(need_cams=False)
-            lost = self.tick.lost()
-            if lost and time.perf_counter() >= t_retry:
-                if said != lost:
-                    print(f"   !! camera lost: {', '.join(lost)}. Reconnecting every few seconds; if it doesn't come "
-                          "back, replug its USB cable (the arm keeps holding)", flush=True)
-                    said = lost
-                lost = self.tick.reconnect_lost()
-                t_retry = time.perf_counter() + 3
-                if not lost:
-                    print("   camera back", flush=True)
-                    said = None
-            self.show(L, f"CAMERA LOST: {', '.join(lost)}" if lost else status)
+            self.tick.refresh()
+            self.show(L, status)
             time.sleep(1 / CONTROL_HZ)
         return k
 
@@ -787,9 +694,6 @@ def main() -> None:
                     continue
                 if k not in ("\n", "\r"):
                     continue
-                if runner.tick.lost():
-                    print("   a camera is still down: wait for 'camera back' (or replug it), then Enter", flush=True)
-                    continue
                 try:
                     runner.use(clients[T["model"]])
                 except RuntimeError as e:  # the previous model's last query never came back
@@ -802,25 +706,18 @@ def main() -> None:
                         print(f"   {who} did not answer ({str(e)[:200]}). Enter = try again, s = skip, q = quit",
                               flush=True)
                         continue
-                try:
-                    runner.tick.refresh()
-                except CameraLost as e:
-                    print(f"   {e}: wait for 'camera back', then Enter", flush=True)
-                    continue
+                runner.tick.refresh()
                 save_frame(out / f"{name}_start.png", runner.tick.obs)
                 print(f"   running ({args.time_limit:.0f} s limit). space = freeze, Enter = end, q = quit", flush=True)
                 res = runner.trial(prompt, L, out / f"{name}.mp4")
-                runner.tick.refresh(need_cams=False)
+                runner.tick.refresh()
                 save_frame(out / f"{name}_end.png", runner.tick.obs)
                 print(f"   ended: {res['end']} after {res['duration_s']:.1f} s ({res['motion_s']:.1f} s of motion); "
                       f"{res['queries']} queries, round trip median {res['latency_ms_median']:.0f} ms; "
                       f"loop {res['loop_hz']} Hz, video {res['video_fps']} fps; "
                       f"freezes: {len(res['auto_freezes'])} auto, {res['hand_freezes']} by hand", flush=True)
                 k = None
-                if res["end"].startswith("camera lost"):  # not the model's fault: redo it once the camera is back
-                    print("   this trial will be redone with the same model (its files are kept as _redo)", flush=True)
-                    k = "d"
-                elif not runner.quit:
+                if not runner.quit:
                     print(f"   score: {SCORE_HELP};\n   Enter = later from the video, d = redo this trial (same model), "
                           "q = quit", flush=True)
                     while (k := runner.idle(L, "score: n r g o p / w x")) not in (*SCORES, "\n", "\r", "d", "q"):
@@ -858,7 +755,7 @@ def main() -> None:
     finally:
         try:
             if runner is not None:
-                runner.tick.refresh(need_cams=False)
+                runner.tick.refresh()
                 runner.hold()
                 if not args.dry_run and not at_rest(runner.tick.obs):
                     robot.config.disable_torque_on_disconnect = False
