@@ -361,7 +361,7 @@ class Runner:
         self.gen += 1
         return self.gen
 
-    def settle(self, timeout: float = 30.0) -> None:
+    def settle(self, timeout: float = 150.0) -> None:  # covers a reconnect (60 s open) plus a first-call compile
         """Wait for any request still in flight (a trial ended mid-query), then drop its reply."""
         t_end = time.perf_counter() + timeout
         while self.worker.busy and time.perf_counter() < t_end:
@@ -694,7 +694,11 @@ def main() -> None:
                     continue
                 if k not in ("\n", "\r"):
                     continue
-                runner.use(clients[T["model"]])
+                try:
+                    runner.use(clients[T["model"]])
+                except RuntimeError as e:  # the previous model's last query never came back
+                    print(f"   {str(e)[:200]}. Enter = try again, s = skip, q = quit", flush=True)
+                    continue
                 if multi:  # the connection may have sat idle through the other models' turns: wake it with the arm still
                     try:
                         runner.warm_up(prompt)
