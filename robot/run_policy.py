@@ -179,12 +179,14 @@ def schedule(layout_ids: list[int], n_models: int, attempts: int = 1, seed: int 
 
 
 def finished_trials(out: Path) -> set[tuple]:
-    """(layout, label, attempt) of every trial in <out>/results.jsonl that has a score and was not redone."""
+    """(layout, label, attempt) of every trial in <out>/results.jsonl that ran and was not redone. A trial saved
+    without a score (Enter = score later from the video, or q at the score prompt) counts too: rerunning it would
+    overwrite the recording its row points at."""
     done, path = set(), out / "results.jsonl"
     if path.exists():
         for line in path.read_text().splitlines():
             r = json.loads(line)
-            if not r.get("redo") and r.get("score") and r.get("layout") is not None:
+            if not r.get("redo") and r.get("layout") is not None:
                 done.add((r["layout"], r.get("label", ""), r.get("attempt", 0)))
     return done
 
@@ -353,13 +355,27 @@ class Runner:
         vmax[5] *= 5
         self.vmax = vmax
         self.quit = False
+        self.gen = 0  # request tag; every warm-up and trial gets fresh ones, so a late reply is never mistaken
+
+    def _next_gen(self) -> int:
+        self.gen += 1
+        return self.gen
+
+    def settle(self, timeout: float = 30.0) -> None:
+        """Wait for any request still in flight (a trial ended mid-query), then drop its reply."""
+        t_end = time.perf_counter() + timeout
+        while self.worker.busy and time.perf_counter() < t_end:
+            time.sleep(0.05)
+        if self.worker.busy:
+            raise RuntimeError("the previous policy query never returned")
+        self.worker.poll()
 
     def clock(self) -> float:
         return time.perf_counter() - self.t0
 
     def use(self, client) -> None:
         """Route the next queries to `client` (interleaved runs switch model between trials, never inside one)."""
-        assert not self.worker.busy
+        self.settle()
         self.client = self.worker.client = client
 
     def hold(self) -> None:
@@ -371,10 +387,11 @@ class Runner:
 
     def warm_up(self, prompt: str) -> float:
         """One query with the arm still (the server JIT-compiles on its first call). Returns the round trip in s."""
+        self.settle()
         self.tick.refresh()
-        t = self.clock()
-        self.worker.submit({**self.tick.obs, "prompt": prompt}, t, self.arm.state(), -1)
-        while (r := self.worker.poll()) is None:
+        t, g = self.clock(), self._next_gen()
+        self.worker.submit({**self.tick.obs, "prompt": prompt}, t, self.arm.state(), g)
+        while (r := self.worker.poll()) is None or r.gen != g:
             time.sleep(0.05)
         if r.error:
             raise RuntimeError(f"policy server: {r.error}")
@@ -388,7 +405,8 @@ class Runner:
         q_start = self.arm.state().copy()
         t_start = self.clock()
         ex = ChunkExecutor(q_start, dt_pol, "naive" if sync else a.mode, vmax=self.vmax)
-        gen, frozen, auto_freezes, hand_freezes, next_req = 0, False, [], 0, 0.0
+        self.settle()
+        gen, frozen, auto_freezes, hand_freezes, next_req = self._next_gen(), False, [], 0, 0.0
         log = {k: [] for k in ("t", "state", "cmd", "sent", "frozen")}
         queries = {k: [] for k in ("t_obs", "t_arrive", "actions", "image", "wrist_image")}
         next_frame, end, overruns, frames0 = 0.0, "time limit", 0, self.sink.written
@@ -399,7 +417,7 @@ class Runner:
 
         def freeze(why: str | None) -> None:
             nonlocal frozen, gen
-            frozen, gen = True, gen + 1
+            frozen, gen = True, self._next_gen()
             self.hold()
             if why:
                 auto_freezes.append(why)
@@ -433,7 +451,9 @@ class Runner:
                     end = "wall-time cap"
                     break
                 r = self.worker.poll()
-                if r is not None and r.error:
+                if r is not None and r.gen != gen:
+                    pass  # from before a freeze: dropped
+                elif r is not None and r.error:
                     freeze(f"policy error {r.error}")
                 elif r is not None and r.gen == gen and not frozen:
                     acts = r.actions[: a.execute] if sync else r.actions
