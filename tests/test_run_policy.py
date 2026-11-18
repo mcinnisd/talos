@@ -286,3 +286,70 @@ def test_a_late_reply_from_the_previous_model_is_never_taken_as_the_next_ones():
     assert r.worker.poll() is None and not r.worker.busy
     r.warm_up("x")
     assert seen == [True]
+
+
+class FlakyCam:
+    """A LeRobot-like camera whose USB 'drops' between two times (s since creation) and can be reopened after."""
+
+    def __init__(self, drop_at=0.3, back_at=None):
+        self.t0, self.drop_at, self.back_at = time.perf_counter(), drop_at, back_at
+        self.connected, self.reopened = True, 0
+        self.config = SimpleNamespace(index_or_path=0)
+
+    def _now(self):
+        return time.perf_counter() - self.t0
+
+    def read_latest(self, max_age_ms=500):
+        if not self.connected or self._now() >= self.drop_at:
+            raise TimeoutError("latest frame is too old")
+        return np.full((480, 640, 3), 90, np.uint8)
+
+    def connect(self):
+        if self.back_at is None or self._now() < self.back_at:
+            raise ConnectionError("no such device")
+        self.connected, self.drop_at, self.reopened = True, float("inf"), self.reopened + 1
+
+    def disconnect(self):
+        if not self.connected:
+            raise RuntimeError("not connected")
+        self.connected = False
+
+    def _cleanup_resources(self):
+        pass
+
+
+def test_a_camera_drop_stops_the_trial_with_the_arm_holding_instead_of_crashing():
+    runner, robot = make_runner(R.MockPolicy(latency_s=0.05), time_limit=5)
+    robot.cameras = {"wrist": FlakyCam(drop_at=0.6)}
+    runner.tick = R.TickRobot(robot)  # wraps the camera
+    runner.arm.robot = runner.tick
+    res = runner.trial("put the red cube in the bowl", None)
+    assert res["end"] == "camera lost: wrist"
+    assert 0.6 + R.CAMERA_GRACE_S - 0.1 < res["duration_s"] < 0.6 + R.CAMERA_GRACE_S + 0.5
+    assert len(robot.arm.sent) == len(res["_log"]["t"]) + 1  # every tick commanded, then the hold
+
+
+def test_safe_camera_reuses_the_last_frame_then_reports_lost_then_reopens():
+    cam = FlakyCam(drop_at=0.1, back_at=0.4)
+    tick = R.TickRobot(SimpleNamespace(cameras={"wrist": cam}, get_observation=lambda: {"wrist": robot_cam.read_latest()}))
+    robot_cam = tick.cameras["wrist"]
+    assert tick.refresh()["wrist"][0, 0, 0] == 90 and tick.lost() == []
+    time.sleep(0.15)
+    assert tick.refresh()["wrist"][0, 0, 0] == 90  # stalled: last frame, still within the grace period
+    time.sleep(R.CAMERA_GRACE_S)
+    with pytest.raises(R.CameraLost):
+        tick.refresh()
+    assert tick.refresh(need_cams=False) is tick.obs  # motors-only callers carry on
+    assert tick.reconnect_lost() == []  # back on USB by now
+    assert cam.reopened == 1 and tick.lost() == [] and tick.refresh()["wrist"][0, 0, 0] == 90
+
+
+def test_idle_reconnects_a_lost_camera_while_waiting():
+    runner, robot = make_runner(R.MockPolicy(), FakeKeys({3.5: "\n"}))
+    cam = FlakyCam(drop_at=0.0, back_at=0.5)
+    robot.cameras = {"wrist": cam}
+    runner.tick = R.TickRobot(robot)
+    runner.arm.robot = runner.tick
+    runner.tick.cameras["wrist"].t_ok -= 10  # already down for a while
+    assert runner.idle(None, "set up") == "\n"
+    assert cam.reopened == 1 and runner.tick.lost() == []
