@@ -55,8 +55,15 @@ import numpy as np
 
 from sim import eval_set, expert
 from sim import tabletop as T
+from sim.chunk_executor import (
+    MODES,
+    ChunkExecutor,
+    LatencyModel,
+    SimulatedLink,
+    request_period,
+    smoothness,
+)
 from sim.pickworld import BOWL, PickWorld
-from sim.chunk_executor import MODES, ChunkExecutor, LatencyModel, SimulatedLink, request_period, smoothness
 from sim.policy_client import PolicyClient
 from sim.record import FPS, IMAGE_SIZE, make_renderer, render
 
@@ -212,34 +219,20 @@ class ExpertPolicyV2:
 
     metadata = {"policy": "scripted expert (sim/expert2.py), noise 0"}
 
-    def __init__(self, world: PickWorld, pace: float = 0.25, seed: int = 0, tries: int = 10):
-        self.world, self.pace, self.seed, self.tries = world, pace, seed, tries
+    def __init__(self, world: PickWorld, pace: float = 0.25, seed: int = 0):
+        self.world, self.pace, self.seed = world, pace, seed
         self._gen = self._last = None
 
     def begin(self, ep, index: int) -> None:
         from sim.expert2 import PickExpert, PlaceExpert
 
         cls = PlaceExpert if ep.task == "place" else PickExpert
-        self._last, self._first = self.world.data.ctrl[:6].copy(), None
-        d = self.world.data
-        saved = (d.qpos.copy(), d.qvel.copy(), d.ctrl.copy(), d.time)
-        for attempt in range(self.tries):  # the planner samples grasps; a layout the recorder would have redrawn
-            self._gen = cls(self.world, np.random.default_rng([self.seed, index, attempt]), noise=0.0,
-                            pace=self.pace).run(ep, FPS)
-            try:
-                self._first = next(self._gen)[2]
-                break
-            except (StopIteration, RuntimeError):  # no feasible grasp from this draw: plan again
-                self._gen = iter(())
-            finally:
-                d.qpos[:], d.qvel[:], d.ctrl[:], d.time = saved
-                mujoco.mj_forward(self.world.model, d)
-        self.plan_attempts = attempt + 1
+        # Seeded by the layout id, so a split or resumed run replays the same plan. A layout the planner refuses
+        # ("no feasible grasp", deterministic) is one the recorder would have redrawn: the expert then holds still.
+        self._gen = cls(self.world, np.random.default_rng([self.seed, index]), noise=0.0, pace=self.pace).run(ep, FPS)
+        self._last = self.world.data.ctrl[:6].copy()
 
     def infer(self, obs: dict) -> dict:
-        if self._first is not None:
-            self._last, self._first = self._first, None
-            return {"actions": np.asarray(self._last)[None]}
         try:
             _, _, self._last = next(self._gen)
         except (StopIteration, RuntimeError):  # plan finished, or no feasible grasp: hold
@@ -314,18 +307,19 @@ def main_v2(args) -> None:
     for p in range(args.passes):
         for i in range(n):
             ep = eval_set.restore(world, layouts[i]) if frozen else eval_set.draw(world, args.seed, i)[0]
+            lid = layouts[i]["id"] if frozen else i  # the layout's own id, also under --skip
             if is_expert:
-                client.begin(ep, i)
+                client.begin(ep, lid)
             frames = None
             if args.save_frames:
-                frames = args.save_frames / (f"ep{i:03d}" if args.passes == 1 else f"pass{p}_ep{i:03d}")
+                frames = args.save_frames / (f"ep{lid:03d}" if args.passes == 1 else f"pass{p}_ep{lid:03d}")
                 frames.mkdir(parents=True, exist_ok=True)
             trace = {} if args.telemetry else None
             limit = 300 if ep.task == "place" else 90  # place: 30 s, the real limit
             r = run_episode_v2(client, world, renderer, ep, execute=1 if is_expert else args.execute,
                                frames_dir=frames, ensemble=args.ensemble, trace=trace,
                                max_steps=limit)
-            r.update(layout=layouts[i]["id"] if frozen else i, **{"pass": p})
+            r.update(layout=lid, **{"pass": p})
             results.append(r)
             if trace is not None:
                 np.savez_compressed(args.telemetry / f"pass{p}_layout{r['layout']:03d}.npz", prompt=r["prompt"],

@@ -8,7 +8,7 @@
  "sim_params": {
   "name": "v5"
  },
- "note": "Placed 83/100. All 17 failures are planner refusals ('no feasible grasp', the same with other grasp draws), not execution errors: the recorder redraws such layouts, so no training episode looks like them. SIM step 8000 placed 14 of these 17, so the expert is NOT a ceiling for this set; read it as 'layouts the expert can solve'. Run in pieces on 2026-11-18 (layouts 0-70, then 71-99 after a timeout); identical code and files.",
+ "note": "Placed 83/100. All 17 failures are planner refusals ('no feasible grasp', the same with other grasp draws), not execution errors: the recorder redraws such layouts, so no training episode looks like them. SIM step 8000 placed 14 of these 17, so the expert is NOT a ceiling for this set; read it as 'layouts the expert can solve'. Run in pieces on 2026-11-18 (layouts 0-70, then 71-99 after a timeout); identical code and files. Layouts 71-99 ran with --skip before the expert was seeded by layout id (fixed afterwards), so their pace jitter differs from a single full run; refusals do not depend on the seed.",
  "expert_refused_layouts": [
   2,
   15,
