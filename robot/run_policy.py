@@ -142,6 +142,8 @@ class GuardedCamera:
             pass
 
     def read_latest(self, *a, **kw):
+        if self._fixing:  # the repair thread owns the capture: never touch it from the control loop meanwhile
+            return self.last if self.last is not None else np.full((480, 640, 3), 128, np.uint8)
         try:
             frame = self.cam.read_latest(*a, **kw)
         except Exception as e:  # noqa: BLE001 - stale frame, dead read thread, device gone
@@ -172,6 +174,11 @@ class GuardedCamera:
                     pass
                 self.disconnect()
                 try:
+                    path = getattr(getattr(self.cam, "config", None), "index_or_path", None)
+                    if isinstance(path, (str, Path)) and not Path(path).exists():
+                        raise ConnectionError(f"{path} not on USB (yet)")
+                    if hasattr(self.cam, "_cleanup_resources"):
+                        self.cam._cleanup_resources()  # a failed connect can leave a half-open capture / read thread
                     self.cam.connect()
                     self.cam.read_latest()
                     return
