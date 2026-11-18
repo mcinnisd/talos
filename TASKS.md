@@ -268,3 +268,14 @@ Gotchas learned:
 - Plan (2026-10-10, revised with the user): three fine-tunes, ALL from the π₀.₅ base (no v2g warm start: its weights carry the old cameras/objects), 4000 steps each, ckpts every 1000 (best ckpt per model by the same rule), identical settings: SIM (v3 sim expert data, DART + grasp offsets), SIM+REAL (v3 sim + teleop, fixed per-batch ratio ~70 % real / 30 % sim by oversampling real), REAL (teleop only; trains on the Nov 1 credit reset). Evaluate each in sim (100 layouts, --world v3) and real (20 taped layouts × prompts, fixed before training, never recorded). Real data: ~100 episodes (~80 normal + ~20 deliberate recovery demos), positions on a grid over the visible reachable area, colours balanced, phrasing varied. Follow-ups: sim DAgger round on SIM; real HG-DAgger (leader takeover in the runner); optional teleop perturbations ("real DART") in record.sh
 - [ ] Record 40–50 real episodes of "pick up the <colour> <shape>"
 - [ ] Arms S0 / W / WM first, then R / M (warm start vs mixed batches)
+
+## Scored real test (2026-11-17) — docs/results/real_test_2026-11-17.md
+
+- [x] Layouts 1–10 run interleaved + blind (40 scored trials): SIMREAL placed 3/10 (reached 8/10), REAL 0/10 (reached 2), REAL2K 0/10 (reached 3), SIM 0/10 (canned swing, ignores the scene). Only SIMREAL > SIM is significant (p = 0.04)
+- [x] Off-plan conditions found: wrist_roll −83..−110 deg at every start and drifting; scene camera moved since 10-21; lamp on all 10 layouts; jaw tips dragging on fold-back
+- [x] Runner: GuardedCamera — camera dropouts no longer end the run; the trial is redone unscored (d1d2778). Real reconnect on the Pi ~6 s
+- [x] Runner: fold-back to fixed REST_SIM via retract → swing → settle (sim FK on the 47 end poses: ≥12 mm clearance after the retract, median 105 mm); start refused unless every arm joint is within 8 deg of rest (`f` = fold to rest); tests; deployed to the Pi + real-camera dry run
+- [x] Remote access: Tailscale (userspace, no root) on the Pi as a user service; Mac app; `ssh talos-remote` from any network
+- [ ] When back: check wrist_roll calibration (physical neutral should read ~0 deg); recalibrate the scene camera; strain-relieve or replace the wrist camera cable
+- [ ] Rerun layouts 1–20 (decide per-layout lighting vs lamp-only first); add any new model as a 5th entry in the same run
+- [ ] Real→sim loop step 1 (David to OK): where does SIM break on real frames — swap scene / wrist / state between real and sim renders of the same layout and pose, measure action change

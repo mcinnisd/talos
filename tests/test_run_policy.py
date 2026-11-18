@@ -118,13 +118,11 @@ def test_policy_error_freezes():
     assert res["auto_freezes"] and "server gone" in res["auto_freezes"][0]
 
 
-def test_fold_back_reaches_the_start_pose():
+def test_fold_back_returns_to_rest_not_to_a_drifted_start():
     runner, robot = make_runner(R.MockPolicy(latency_s=0.05))
-    runner.tick.refresh()
-    q0 = runner.arm.state().copy()
-    robot.arm.pos["shoulder_pan.pos"] += 10.0
-    assert runner.fold_back(q0)
-    assert abs(runner.arm.state()[0] - q0[0]) < np.radians(3)
+    robot.arm.pos["shoulder_pan.pos"] += 10.0  # a start pose that drifted off rest
+    assert runner.fold_to_rest()
+    assert abs(runner.arm.state()[0] - R.REST_SIM[0]) < np.radians(3)
 
 
 def test_over_a_websocket_like_openpi(tmp_path):
@@ -338,3 +336,36 @@ def test_camera_drop_ends_the_trial_and_holds_the_arm():
     assert len(robot.arm.sent) == sent_before + 1
     cams["wrist"].connect_failures = 0  # plugged back in
     assert wait_for(lambda: (robot.get_observation() is not None) and not runner.cams_down())
+
+
+def test_off_rest_and_fold_waypoints():
+    assert R.off_rest(R.REST_SIM) is None
+    twisted = R.REST_SIM.copy()
+    twisted[4] = np.radians(-85)  # the 2026-11-17 start pose
+    assert "wrist_roll" in R.off_rest(twisted)
+    assert len(R.fold_waypoints(R.REST_SIM + np.radians(2))) == 1  # already at rest: straight there
+    reach = np.radians([-20.0, -9.0, -1.0, 54.0, -88.0, 38.0])  # a real trial's end pose
+    w1, w2, w3 = R.fold_waypoints(reach)
+    assert w1[0] == reach[0] and w1[4] == reach[4]  # the retract step does not swing the base or roll the wrist
+    assert w1[1] < reach[1] and np.isclose(w1[3], R.FOLD_WRIST_FLEX)
+    assert np.allclose(w2[[0, 3, 4, 5]], R.REST_SIM[[0, 3, 4, 5]]) and np.allclose(w2[1:3], w1[1:3])
+    assert np.allclose(w3, R.REST_SIM)
+    assert (w1 >= R.JOINT_LO).all() and (w1 <= R.JOINT_HI).all()
+
+
+def test_fold_to_rest_from_a_trial_end_and_from_a_twisted_wrist():
+    from robot.real_arm import action_to_robot
+
+    runner, robot = make_runner(R.MockPolicy(latency_s=0.05), time_limit=1.0)
+    runner.trial("x", None)
+    robot.arm.pos.update(action_to_robot(np.radians([-20.0, -9.0, -1.0, 54.0, -88.0, 38.0])))
+    assert runner.fold_to_rest()
+    runner.tick.refresh()
+    assert R.off_rest(runner.arm.state()) is None
+    assert np.abs(runner.arm.state()[:5] - R.REST_SIM[:5]).max() < np.radians(3)
+    twisted = R.REST_SIM.copy()
+    twisted[4] = np.radians(-85)
+    robot.arm.pos.update(action_to_robot(twisted))
+    assert runner.fold_to_rest()
+    runner.tick.refresh()
+    assert R.off_rest(runner.arm.state()) is None

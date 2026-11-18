@@ -195,3 +195,11 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   saves the raw scene frame at its start and end. (6) Analysis (`scripts/score_real_test.py`): Wilson 95 % intervals
   per model and exact paired sign tests per layout; a second attempt per layout for any two models within 15 points
   (as planned on 2026-10-10 with "20 more layouts").
+- 2026-11-17 (after the first scored real session; results: docs/results/real_test_2026-11-17.md). Runner changes
+  for the rerun, no change to layouts, models or scoring: (1) every fold-back goes to one fixed rest pose (REST_SIM =
+  the sim's V5_REST) along a retract → swing → settle path, instead of to the previous trial's start (the start pose
+  drifted ~25 deg over the session and the jaw tips dragged on the table); (2) a trial starts only with every arm
+  joint within 8 deg of rest (`f` folds there); (3) a camera dropout ends the trial unscored and reruns it with the
+  same model instead of ending the run. The 2026-11-17 session (layouts 1–10, all under the lamp, wrist rolled ~90 deg
+  at every start, scene camera moved since the demos) is kept as a separate robustness result, not merged with the
+  rerun.
