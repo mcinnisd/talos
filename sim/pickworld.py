@@ -404,10 +404,14 @@ class PickWorld:
     """version "v2": the original sim cameras. "v3": the real cameras (calibrated pose, fov) with more jitter,
     and objects spawned only inside the scene camera's view."""
 
-    def __init__(self, version: str = "v2", task: str = "lift"):
+    def __init__(self, version: str = "v2", task: str = "lift", params=None):
+        """params: a sim/params file (name, path or loaded dict) whose physics replace the compiled defaults;
+        None = the constants in this file (identical to params "v5" for the v3 place world)."""
         assert version in ("v2", "v3"), version
         assert task in ("lift", "place"), task
         self.version, self.task = version, task
+        self.density = DENSITY
+        self.params = None
         self.colors, self.shapes = (V3_COLORS, V3_SHAPES) if version == "v3" else (COLORS, SHAPES)
         self.nouns = V3_NOUNS if version == "v3" else NOUNS
         self.model = self._build(version, bowl=task == "place").compile()
@@ -430,6 +434,11 @@ class PickWorld:
         self._wood = m.material("wood").id
         self._wood_rgba0 = m.mat_rgba[self._wood].copy()
         self._light_pos0 = m.light_pos.copy()
+        if params is not None:
+            from sim import sim_params
+
+            self.params = params if isinstance(params, dict) else sim_params.load(params)
+            sim_params.apply(self, self.params["physics"])
 
     @staticmethod
     def _build(version: str = "v2", bowl: bool = False):
@@ -501,12 +510,12 @@ class PickWorld:
             r, h = half[0], half[1]
             m.geom_rbound[g] = np.hypot(r, h)
             m.geom_aabb[g] = [0, 0, 0, r, r, h]
-            mass = DENSITY * np.pi * r**2 * 2 * h
+            mass = self.density * np.pi * r**2 * 2 * h
             inertia = [mass * (3 * r**2 + 4 * h**2) / 12] * 2 + [mass * r**2 / 2]
         else:
             m.geom_rbound[g] = np.linalg.norm(half)
             m.geom_aabb[g] = [0, 0, 0, *half]
-            mass = DENSITY * 8 * np.prod(half)
+            mass = self.density * 8 * np.prod(half)
             sx, sy, sz = 2 * half
             inertia = [mass * (sy**2 + sz**2) / 12, mass * (sx**2 + sz**2) / 12, mass * (sx**2 + sy**2) / 12]
         m.body_mass[b] = mass
@@ -521,10 +530,10 @@ class PickWorld:
             m.geom_size[g] = [hy, hx, 0]
             m.geom_rbound[g] = np.hypot(hy, hx)
             m.geom_aabb[g] = [0, 0, 0, hy, hy, hx]
-            mass = DENSITY * np.pi * hy**2 * 2 * hx
+            mass = self.density * np.pi * hy**2 * 2 * hx
             inertia = [mass * hy**2 / 2] + [mass * (3 * hy**2 + 4 * hx**2) / 12] * 2
         elif obj.shape == "triangle":  # fixed mesh: no resizing, nominal size only
-            mass = DENSITY * 0.5 * (2 * hx) * (2 * hz) * (2 * hy)
+            mass = self.density * 0.5 * (2 * hx) * (2 * hz) * (2 * hy)
             inertia = [mass * (4 * hy**2 + 4 * hz**2) / 12, mass * (4 * hx**2 + 4 * hz**2) / 12,
                        mass * (4 * hx**2 + 4 * hy**2) / 12]
             half = V3_HALF["triangle"]
@@ -532,7 +541,7 @@ class PickWorld:
             m.geom_size[g] = half
             m.geom_rbound[g] = np.linalg.norm(half)
             m.geom_aabb[g] = [0, 0, 0, *half]
-            mass = DENSITY * 8 * np.prod(half)
+            mass = self.density * 8 * np.prod(half)
             sx, sy, sz = 2 * np.asarray(half)
             inertia = [mass * (sy**2 + sz**2) / 12, mass * (sx**2 + sz**2) / 12, mass * (sx**2 + sy**2) / 12]
         m.body_mass[b] = mass
