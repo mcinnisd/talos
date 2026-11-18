@@ -99,6 +99,96 @@ class TickRobot:
         return self.robot.send_action(action)
 
 
+class GuardedCamera:
+    """A LeRobot camera whose dropouts never reach the control loop.
+
+    The wrist camera's cable is loose: its stream stalls or the USB device vanishes and comes back. A bare
+    OpenCVCamera then raises from read_latest (frame >500 ms old, or its read thread died), which ended the whole
+    run, and its is_connected goes False, which makes the follower refuse every send_action, so the arm could not even
+    be held or folded back. Here read_latest returns the last good frame and marks the camera down (`ok` False), a
+    background thread waits a moment for the stream to recover by itself and otherwise reconnects it every 2 s
+    (the /dev/v4l/by-id path is stable across replugs), and is_connected always says True: the runner checks `ok`.
+    """
+
+    def __init__(self, cam, name: str, retry_s: float = 2.0, settle_s: float = 1.0):
+        self.cam, self.name, self.retry_s, self.settle_s = cam, name, retry_s, settle_s
+        self.last = None
+        self.down_since: float | None = None
+        self.drops, self.error = 0, ""
+        self._fixing = False
+        self._lock = threading.Lock()
+
+    def __getattr__(self, k):  # config, use_rgb, ... of the wrapped camera
+        return getattr(self.__dict__["cam"], k)
+
+    @property
+    def is_connected(self) -> bool:
+        return True
+
+    @property
+    def ok(self) -> bool:
+        return self.down_since is None
+
+    def down_for(self) -> float:
+        return 0.0 if self.down_since is None else time.perf_counter() - self.down_since
+
+    def connect(self, *a, **kw) -> None:
+        self.cam.connect(*a, **kw)
+
+    def disconnect(self) -> None:
+        try:
+            self.cam.disconnect()
+        except Exception:  # noqa: BLE001 - already gone
+            pass
+
+    def read_latest(self, *a, **kw):
+        try:
+            frame = self.cam.read_latest(*a, **kw)
+        except Exception as e:  # noqa: BLE001 - stale frame, dead read thread, device gone
+            with self._lock:
+                if self.down_since is None:
+                    self.down_since, self.drops, self.error = time.perf_counter(), self.drops + 1, str(e)[:160]
+                    print(f"\n!! {self.name} camera dropped ({self.error}): reconnecting...", flush=True)
+                if not self._fixing:
+                    self._fixing = True
+                    threading.Thread(target=self._fix, daemon=True).start()
+            if self.last is None:
+                return np.full((480, 640, 3), 128, np.uint8)
+            return self.last
+        self.last = frame
+        if self.down_since is not None and not self._fixing:
+            print(f"\n   {self.name} camera back after {self.down_for():.1f} s", flush=True)
+            self.down_since = None
+        return frame
+
+    def _fix(self) -> None:
+        try:
+            time.sleep(self.settle_s)
+            while True:
+                try:
+                    self.cam.read_latest()
+                    return  # the stream recovered by itself
+                except Exception:  # noqa: BLE001
+                    pass
+                self.disconnect()
+                try:
+                    self.cam.connect()
+                    self.cam.read_latest()
+                    return
+                except Exception as e:  # noqa: BLE001 - unplugged or still enumerating: try again
+                    self.error = str(e)[:160]
+                    self.disconnect()
+                    time.sleep(self.retry_s)
+        finally:
+            self._fixing = False
+
+
+def guard_cameras(robot) -> list[GuardedCamera]:
+    """Wrap robot.cameras in place; returns the guards."""
+    robot.cameras = {n: c if isinstance(c, GuardedCamera) else GuardedCamera(c, n) for n, c in robot.cameras.items()}
+    return list(robot.cameras.values())
+
+
 class DryRobot:
     """MockFollower (servos untouched) plus cameras: real ones opened directly, or grey frames."""
 
@@ -355,6 +445,7 @@ class Runner:
         vmax[5] *= 5
         self.vmax = vmax
         self.quit = False
+        self.cams = [c for c in getattr(robot, "cameras", {}).values() if isinstance(c, GuardedCamera)]
         self.gen = 0  # request tag; every warm-up and trial gets fresh ones, so a late reply is never mistaken
 
     def _next_gen(self) -> int:
@@ -369,6 +460,10 @@ class Runner:
         if self.worker.busy:
             raise RuntimeError("the previous policy query never returned")
         self.worker.poll()
+
+    def cams_down(self) -> list[str]:
+        """Names of the cameras that are dropped / reconnecting right now."""
+        return [c.name for c in self.cams if not c.ok]
 
     def clock(self) -> float:
         return time.perf_counter() - self.t0
@@ -434,6 +529,9 @@ class Runner:
                     break
                 self.tick.refresh()
                 t = self.clock() - t_start
+                if self.cams_down():  # the policy would be looking at a frozen picture: stop, arm holds
+                    end = "camera dropped"
+                    break
                 if k == " ":
                     if frozen:
                         frozen = False
@@ -547,7 +645,8 @@ class Runner:
         """Hold still and keep the live view going until a key arrives; returns it."""
         while (k := self.keys.get()) is None:
             self.tick.refresh()
-            self.show(L, status)
+            down = self.cams_down()
+            self.show(L, status if not down else f"{status}   [{', '.join(down)} camera reconnecting]")
             time.sleep(1 / CONTROL_HZ)
         return k
 
@@ -648,12 +747,14 @@ def main() -> None:
             cams = {n: OpenCVCamera(c) for n, c in opencv_cams().items()}
         robot = DryRobot(cams)
         robot.connect()
+        guard_cameras(robot)
     else:
         from lerobot.robots.so_follower import SO101Follower, SO101FollowerConfig
 
         robot = SO101Follower(SO101FollowerConfig(port=FOLLOWER, id="talos", cameras=opencv_cams(),
                                                  max_relative_target=MAX_STEP, use_degrees=True))
         connect_robot(robot)
+        guard_cameras(robot)  # after connect: a guard always reports connected
     view, scene_cam = MjpegServer(args.port), SceneCamera(args.calib)
     print(f"view: http://talos.local:{args.port}/   results: {out}", flush=True)
     header = {"run": run_name, "label": labels[0] if not multi else "", "labels": labels, "url": urls,
@@ -694,6 +795,10 @@ def main() -> None:
                     continue
                 if k not in ("\n", "\r"):
                     continue
+                if down := runner.cams_down():
+                    print(f"   {', '.join(down)} camera still reconnecting (check its cable); Enter again once the "
+                          "message says it is back", flush=True)
+                    continue
                 try:
                     runner.use(clients[T["model"]])
                 except RuntimeError as e:  # the previous model's last query never came back
@@ -717,7 +822,11 @@ def main() -> None:
                       f"loop {res['loop_hz']} Hz, video {res['video_fps']} fps; "
                       f"freezes: {len(res['auto_freezes'])} auto, {res['hand_freezes']} by hand", flush=True)
                 k = None
-                if not runner.quit:
+                if res["end"] == "camera dropped":
+                    print("   camera dropped mid-trial: this trial is not scored and will be run again (same model). "
+                          "The arm is holding.", flush=True)
+                    k = "d"
+                elif not runner.quit:
                     print(f"   score: {SCORE_HELP};\n   Enter = later from the video, d = redo this trial (same model), "
                           "q = quit", flush=True)
                     while (k := runner.idle(L, "score: n r g o p / w x")) not in (*SCORES, "\n", "\r", "d", "q"):
