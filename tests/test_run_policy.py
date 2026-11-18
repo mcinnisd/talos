@@ -258,3 +258,83 @@ def test_score_real_test_summary_and_pairs(tmp_path):
     lo, hi = S.wilson(77, 100)
     assert abs(lo - 0.68) < 0.01 and abs(hi - 0.84) < 0.01
     assert S.sign_test(0, 0) == 1.0 and S.sign_test(5, 5) == 1.0
+
+
+class FlakyCam:
+    """Stands in for OpenCVCamera: read_latest raises while `broken`; connect() fails `connect_failures` times."""
+
+    def __init__(self, connect_failures=0):
+        self.broken, self.connect_failures, self.connects, self.disconnects = False, connect_failures, 0, 0
+        self.use_rgb = True
+
+    @property
+    def is_connected(self):
+        return not self.broken
+
+    def connect(self, *a, **kw):
+        self.connects += 1
+        if self.connect_failures > 0:
+            self.connect_failures -= 1
+            raise ConnectionError("not there yet")
+        self.broken = False
+
+    def disconnect(self):
+        self.disconnects += 1
+
+    def read_latest(self, *a, **kw):
+        if self.broken:
+            raise TimeoutError("latest frame is too old")
+        return np.full((480, 640, 3), 7, np.uint8)
+
+
+def wait_for(cond, timeout=5.0):
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_guarded_camera_returns_last_frame_and_reconnects():
+    cam = FlakyCam(connect_failures=2)
+    g = R.GuardedCamera(cam, "wrist", retry_s=0.05, settle_s=0.05)
+    assert g.read_latest()[0, 0, 0] == 7 and g.ok and g.is_connected and g.use_rgb
+    cam.broken = True
+    assert g.read_latest()[0, 0, 0] == 7  # the last good frame, no exception
+    assert not g.ok and g.is_connected and g.drops == 1  # still "connected": the follower keeps taking commands
+    assert wait_for(lambda: cam.connects == 3 and not g._fixing)  # two failed connects, then success
+    g.read_latest()
+    assert g.ok and g.drops == 1
+
+
+def test_guarded_camera_that_recovers_by_itself_is_not_reconnected():
+    cam = FlakyCam()
+    g = R.GuardedCamera(cam, "front", retry_s=0.05, settle_s=0.2)
+    g.read_latest()
+    cam.broken = True
+    g.read_latest()
+    cam.broken = False  # stream comes back within the settle time
+    assert wait_for(lambda: not g._fixing)
+    g.read_latest()
+    assert g.ok and cam.connects == 0 and cam.disconnects == 0
+
+
+def test_camera_drop_ends_the_trial_and_holds_the_arm():
+    cams = {"front": FlakyCam(), "wrist": FlakyCam()}
+    robot = R.DryRobot(cams)
+    robot.connect()
+    cams["wrist"].connect_failures = 1000  # unplugged from here on
+    R.guard_cameras(robot)
+    robot.cameras["wrist"].retry_s = robot.cameras["wrist"].settle_s = 0.05
+    args = SimpleNamespace(calib=R.CALIB, max_step=0.15, vmax=1.5, mode="sync", execute=5, time_limit=3.0)
+    runner = R.Runner(robot, R.MockPolicy(latency_s=0.05), args, FakeKeys())
+    threading.Timer(0.8, lambda: setattr(cams["wrist"], "broken", True)).start()
+    res = runner.trial("x", None)
+    assert res["end"] == "camera dropped" and res["duration_s"] < 2.0
+    assert runner.cams_down() == ["wrist"]
+    sent_before = len(robot.arm.sent)
+    runner.hold()  # the follower still takes commands with the camera down
+    assert len(robot.arm.sent) == sent_before + 1
+    cams["wrist"].connect_failures = 0  # plugged back in
+    assert wait_for(lambda: (robot.get_observation() is not None) and not runner.cams_down())
