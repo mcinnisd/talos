@@ -212,18 +212,34 @@ class ExpertPolicyV2:
 
     metadata = {"policy": "scripted expert (sim/expert2.py), noise 0"}
 
-    def __init__(self, world: PickWorld, pace: float = 0.25, seed: int = 0):
-        self.world, self.pace, self.seed = world, pace, seed
+    def __init__(self, world: PickWorld, pace: float = 0.25, seed: int = 0, tries: int = 10):
+        self.world, self.pace, self.seed, self.tries = world, pace, seed, tries
         self._gen = self._last = None
 
     def begin(self, ep, index: int) -> None:
         from sim.expert2 import PickExpert, PlaceExpert
 
         cls = PlaceExpert if ep.task == "place" else PickExpert
-        self._gen = cls(self.world, np.random.default_rng([self.seed, index]), noise=0.0, pace=self.pace).run(ep, FPS)
-        self._last = self.world.data.ctrl[:6].copy()
+        self._last, self._first = self.world.data.ctrl[:6].copy(), None
+        d = self.world.data
+        saved = (d.qpos.copy(), d.qvel.copy(), d.ctrl.copy(), d.time)
+        for attempt in range(self.tries):  # the planner samples grasps; a layout the recorder would have redrawn
+            self._gen = cls(self.world, np.random.default_rng([self.seed, index, attempt]), noise=0.0,
+                            pace=self.pace).run(ep, FPS)
+            try:
+                self._first = next(self._gen)[2]
+                break
+            except (StopIteration, RuntimeError):  # no feasible grasp from this draw: plan again
+                self._gen = iter(())
+            finally:
+                d.qpos[:], d.qvel[:], d.ctrl[:], d.time = saved
+                mujoco.mj_forward(self.world.model, d)
+        self.plan_attempts = attempt + 1
 
     def infer(self, obs: dict) -> dict:
+        if self._first is not None:
+            self._last, self._first = self._first, None
+            return {"actions": np.asarray(self._last)[None]}
         try:
             _, _, self._last = next(self._gen)
         except (StopIteration, RuntimeError):  # plan finished, or no feasible grasp: hold
@@ -290,7 +306,7 @@ def main_v2(args) -> None:
     is_expert = args.url == "expert"
     client = ExpertPolicyV2(world) if is_expert else PolicyClient(args.url)
     print("server:", client.metadata)
-    layouts = frozen["layouts"][: args.episodes] if frozen else None
+    layouts = frozen["layouts"][args.skip: args.skip + args.episodes] if frozen else None
     n = len(layouts) if frozen else args.episodes
     if args.telemetry:
         args.telemetry.mkdir(parents=True, exist_ok=True)
@@ -398,6 +414,7 @@ def main() -> None:
                         help="v2: frozen eval set from sim/eval_set.py (sets --world and --task; --episodes = first N)")
     parser.add_argument("--params", default=None, help="v2: sim physics file (sim/params/<name>.json or a path); "
                         "default = the constants in pickworld.py, which equal v5")
+    parser.add_argument("--skip", type=int, default=0, help="v2 --layouts: start at this layout (to split or resume a set)")
     parser.add_argument("--passes", type=int, default=1, help="v2: run the whole set this many times")
     parser.add_argument("--telemetry", type=Path, default=None, help="v2: folder for per-episode npz traces")
     parser.add_argument("--world", choices=("v2", "v3"), default="v2", help="v2: PickWorld cameras (v3 = real cameras)")
