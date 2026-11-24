@@ -1,0 +1,934 @@
+{
+ "server": "scripted expert (sim/expert2.py PlaceExpert), noise 0, pace 0.25, execute 1",
+ "layouts": {
+  "file": "docs/test_set/sim_eval_v5.json",
+  "name": "sim_eval_v5",
+  "sha256": "f5648921aeb4b997f7d61f629fd1390713347c5abb49796278ea469758d11906"
+ },
+ "sim_params": {
+  "name": "v5"
+ },
+ "note": "Placed 83/100. All 17 failures are planner refusals ('no feasible grasp', the same with other grasp draws), not execution errors: the recorder redraws such layouts, so no training episode looks like them. SIM step 8000 placed 14 of these 17, so the expert is NOT a ceiling for this set; read it as 'layouts the expert can solve'. Run in pieces on 2026-11-18 (layouts 0-70, then 71-99 after a timeout); identical code and files. Layouts 71-99 ran with --skip before the expert was seeded by layout id (fixed afterwards), so their pace jitter differs from a single full run; refusals do not depend on the seed.",
+ "expert_refused_layouts": [
+  2,
+  15,
+  21,
+  36,
+  41,
+  44,
+  47,
+  50,
+  57,
+  63,
+  65,
+  67,
+  71,
+  85,
+  92,
+  94,
+  96
+ ],
+ "sim_8000_on_refused": 14,
+ "results": [
+  {
+   "prompt": "load the object on your right into the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 122,
+   "layout": 0
+  },
+  {
+   "prompt": "toss the green roof in the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 124,
+   "layout": 1
+  },
+  {
+   "prompt": "put the green cube into the bowl",
+   "target": "green_cube",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 2
+  },
+  {
+   "prompt": "drop the red block in the bowl",
+   "target": "red_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 120,
+   "layout": 3
+  },
+  {
+   "prompt": "would you mind putting the green cube in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 123,
+   "layout": 4
+  },
+  {
+   "prompt": "move the thing on your right into the bowl",
+   "target": "yellow_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 110,
+   "layout": 5
+  },
+  {
+   "prompt": "drop the green triangle block in the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 112,
+   "layout": 6
+  },
+  {
+   "prompt": "put the green one in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 127,
+   "layout": 7
+  },
+  {
+   "prompt": "would you mind putting the red roof in the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 8
+  },
+  {
+   "prompt": "drop the object closest to you in the bowl",
+   "target": "yellow_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 129,
+   "layout": 9
+  },
+  {
+   "prompt": "place the blue roof in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 108,
+   "layout": 10
+  },
+  {
+   "prompt": "can you put the thing closest to you in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 11
+  },
+  {
+   "prompt": "load the red roof into the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 12
+  },
+  {
+   "prompt": "place the yellow square in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 119,
+   "layout": 13
+  },
+  {
+   "prompt": "put the blue triangle block in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 125,
+   "layout": 14
+  },
+  {
+   "prompt": "pick up the blue triangle and put it in the bowl",
+   "target": "blue_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 15
+  },
+  {
+   "prompt": "stash the blue square in the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 16
+  },
+  {
+   "prompt": "move the blue cube into the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 124,
+   "layout": 17
+  },
+  {
+   "prompt": "put the red square in the bowl",
+   "target": "red_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 18
+  },
+  {
+   "prompt": "toss the blue square in the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 109,
+   "layout": 19
+  },
+  {
+   "prompt": "stash the thing closest to you in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 107,
+   "layout": 20
+  },
+  {
+   "prompt": "put the blue brick in the bowl",
+   "target": "blue_brick",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 21
+  },
+  {
+   "prompt": "move the green roof into the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 105,
+   "layout": 22
+  },
+  {
+   "prompt": "get the object on your right into the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 115,
+   "layout": 23
+  },
+  {
+   "prompt": "stash the one on your right in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 24
+  },
+  {
+   "prompt": "please put the blue triangle block in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 114,
+   "layout": 25
+  },
+  {
+   "prompt": "place the yellow square into the bowl please",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 135,
+   "layout": 26
+  },
+  {
+   "prompt": "get the thing on your right into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 128,
+   "layout": 27
+  },
+  {
+   "prompt": "would you mind putting the green square in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 137,
+   "layout": 28
+  },
+  {
+   "prompt": "toss the object on your left in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 107,
+   "layout": 29
+  },
+  {
+   "prompt": "please put the green one in the bowl",
+   "target": "green_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 128,
+   "layout": 30
+  },
+  {
+   "prompt": "move the green block into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 113,
+   "layout": 31
+  },
+  {
+   "prompt": "load the green thing into the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 126,
+   "layout": 32
+  },
+  {
+   "prompt": "move the thing closest to you into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 126,
+   "layout": 33
+  },
+  {
+   "prompt": "place the one on your left into the bowl please",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 113,
+   "layout": 34
+  },
+  {
+   "prompt": "please put the yellow cube in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 114,
+   "layout": 35
+  },
+  {
+   "prompt": "drop the blue long block into the dish",
+   "target": "blue_brick",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 36
+  },
+  {
+   "prompt": "please put the blue one in the bowl",
+   "target": "blue_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 119,
+   "layout": 37
+  },
+  {
+   "prompt": "put the green triangle block into the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 38
+  },
+  {
+   "prompt": "please put the object on your right in the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 123,
+   "layout": 39
+  },
+  {
+   "prompt": "stash the red roof in the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 117,
+   "layout": 40
+  },
+  {
+   "prompt": "place the yellow one into the bowl please",
+   "target": "yellow_brick",
+   "success": false,
+   "stage": "reached",
+   "failure": "failed_grasp",
+   "steps": 300,
+   "layout": 41
+  },
+  {
+   "prompt": "place the yellow one into the bowl please",
+   "target": "yellow_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 117,
+   "layout": 42
+  },
+  {
+   "prompt": "get the green block into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 128,
+   "layout": 43
+  },
+  {
+   "prompt": "would you mind putting the one on your left in the bowl",
+   "target": "yellow_cube",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 44
+  },
+  {
+   "prompt": "toss the yellow object in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 108,
+   "layout": 45
+  },
+  {
+   "prompt": "get the green thing into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 46
+  },
+  {
+   "prompt": "move the red triangle block into the bowl",
+   "target": "red_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 47
+  },
+  {
+   "prompt": "drop the object on your right into the dish",
+   "target": "red_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 120,
+   "layout": 48
+  },
+  {
+   "prompt": "can you put the one on your right in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 127,
+   "layout": 49
+  },
+  {
+   "prompt": "please put the blue object in the bowl",
+   "target": "blue_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 50
+  },
+  {
+   "prompt": "put the green triangle block into the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 114,
+   "layout": 51
+  },
+  {
+   "prompt": "drop the green square into the dish",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 110,
+   "layout": 52
+  },
+  {
+   "prompt": "the thing closest to you goes in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 112,
+   "layout": 53
+  },
+  {
+   "prompt": "pick up the thing on your right and put it in the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 114,
+   "layout": 54
+  },
+  {
+   "prompt": "toss the one on your left in the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 113,
+   "layout": 55
+  },
+  {
+   "prompt": "load the red triangle into the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 114,
+   "layout": 56
+  },
+  {
+   "prompt": "move the blue triangle block into the bowl",
+   "target": "blue_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 57
+  },
+  {
+   "prompt": "put the green one in the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 58
+  },
+  {
+   "prompt": "the yellow triangle block goes in the bowl",
+   "target": "yellow_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 125,
+   "layout": 59
+  },
+  {
+   "prompt": "would you mind putting the red long block in the bowl",
+   "target": "red_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 126,
+   "layout": 60
+  },
+  {
+   "prompt": "place the green thing into the bowl please",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 61
+  },
+  {
+   "prompt": "please put the green square in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 117,
+   "layout": 62
+  },
+  {
+   "prompt": "please put the green block in the bowl",
+   "target": "green_cube",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 63
+  },
+  {
+   "prompt": "load the blue brick into the bowl",
+   "target": "blue_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 109,
+   "layout": 64
+  },
+  {
+   "prompt": "pick up the thing in the middle and put it in the bowl",
+   "target": "red_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 65
+  },
+  {
+   "prompt": "please put the blue roof in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 111,
+   "layout": 66
+  },
+  {
+   "prompt": "place the red square in the bowl",
+   "target": "red_cube",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 67
+  },
+  {
+   "prompt": "stash the green brick in the bowl",
+   "target": "green_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 128,
+   "layout": 68
+  },
+  {
+   "prompt": "put the green rectangle in the bowl",
+   "target": "green_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 124,
+   "layout": 69
+  },
+  {
+   "prompt": "the blue block goes in the bowl",
+   "target": "blue_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 116,
+   "layout": 70
+  },
+  {
+   "prompt": "drop the object on your left in the bowl",
+   "target": "green_brick",
+   "success": false,
+   "stage": "reached",
+   "failure": "failed_grasp",
+   "steps": 300,
+   "layout": 71
+  },
+  {
+   "prompt": "stash the green cube in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 124,
+   "layout": 72
+  },
+  {
+   "prompt": "toss the green brick in the bowl",
+   "target": "green_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 105,
+   "layout": 73
+  },
+  {
+   "prompt": "put the yellow brick in the bowl",
+   "target": "yellow_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 74
+  },
+  {
+   "prompt": "put the one on your right in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 123,
+   "layout": 75
+  },
+  {
+   "prompt": "load the red long block into the bowl",
+   "target": "red_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 111,
+   "layout": 76
+  },
+  {
+   "prompt": "put the thing on your right into the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 112,
+   "layout": 77
+  },
+  {
+   "prompt": "please put the object on your right in the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 127,
+   "layout": 78
+  },
+  {
+   "prompt": "move the red one into the bowl",
+   "target": "red_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 79
+  },
+  {
+   "prompt": "drop the blue triangle into the dish",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 129,
+   "layout": 80
+  },
+  {
+   "prompt": "get the blue triangle into the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 120,
+   "layout": 81
+  },
+  {
+   "prompt": "put the object closest to you in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 124,
+   "layout": 82
+  },
+  {
+   "prompt": "put the thing on your left into the bowl",
+   "target": "green_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 106,
+   "layout": 83
+  },
+  {
+   "prompt": "would you mind putting the object farthest from you in the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 120,
+   "layout": 84
+  },
+  {
+   "prompt": "put the red cube into the bowl",
+   "target": "red_cube",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 85
+  },
+  {
+   "prompt": "put the green block into the bowl",
+   "target": "green_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 110,
+   "layout": 86
+  },
+  {
+   "prompt": "please put the red roof in the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 112,
+   "layout": 87
+  },
+  {
+   "prompt": "load the yellow object into the bowl",
+   "target": "yellow_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 127,
+   "layout": 88
+  },
+  {
+   "prompt": "can you put the one on your left in the bowl",
+   "target": "yellow_brick",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 89
+  },
+  {
+   "prompt": "place the red roof in the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 129,
+   "layout": 90
+  },
+  {
+   "prompt": "pick up the red square and put it in the bowl",
+   "target": "red_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 122,
+   "layout": 91
+  },
+  {
+   "prompt": "stash the blue object in the bowl",
+   "target": "blue_brick",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 92
+  },
+  {
+   "prompt": "put the yellow cube in the bowl",
+   "target": "yellow_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 106,
+   "layout": 93
+  },
+  {
+   "prompt": "toss the blue triangle block in the bowl",
+   "target": "blue_triangle",
+   "success": false,
+   "stage": "neither",
+   "failure": "miss",
+   "steps": 300,
+   "layout": 94
+  },
+  {
+   "prompt": "please put the red roof in the bowl",
+   "target": "red_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 95
+  },
+  {
+   "prompt": "would you mind putting the thing farthest from you in the bowl",
+   "target": "blue_brick",
+   "success": false,
+   "stage": "reached",
+   "failure": "failed_grasp",
+   "steps": 300,
+   "layout": 96
+  },
+  {
+   "prompt": "can you put the blue triangle in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 112,
+   "layout": 97
+  },
+  {
+   "prompt": "toss the blue object in the bowl",
+   "target": "blue_triangle",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 127,
+   "layout": 98
+  },
+  {
+   "prompt": "toss the red object in the bowl",
+   "target": "red_cube",
+   "success": true,
+   "stage": "placed",
+   "failure": null,
+   "steps": 121,
+   "layout": 99
+  }
+ ]
+}

@@ -1,5 +1,6 @@
 """robot/run_policy.py and robot/layout_overlay.py offline: MockFollower, grey frames, a mock policy over a real websocket."""
 
+import json
 import threading
 import time
 from types import SimpleNamespace
@@ -176,3 +177,192 @@ def test_overlay_projection():
             assert (uv[:, 0] > 80).all() and (uv[:, 0] < 560).all() and (uv[:, 1] > 0).all() and (uv[:, 1] < 480).all()
     img = draw_layout(np.zeros((480, 640, 3), np.uint8), cam, load_layouts()[1])
     assert img.any()
+
+
+def test_schedule_runs_every_model_once_per_layout_in_a_seeded_order():
+    s = R.schedule([3, 7, 9, 12], n_models=4, attempts=2, seed=5)
+    assert len(s) == 4 * 4 * 2
+    assert [t["layout"] for t in s] == [x for lid in (3, 7, 9, 12) for x in [lid] * 8]  # layout by layout
+    for lid in (3, 7, 9, 12):
+        for att in (0, 1):
+            block = [t for t in s if t["layout"] == lid and t["attempt"] == att]
+            assert sorted(t["model"] for t in block) == [0, 1, 2, 3] and [t["slot"] for t in block] == [0, 1, 2, 3]
+    assert s == R.schedule([3, 7, 9, 12], 4, 2, seed=5)  # same seed, same order (a resumed run relies on it)
+    orders = {tuple(t["model"] for t in s if t["layout"] == lid and t["attempt"] == 0) for lid in (3, 7, 9, 12)}
+    assert len(orders) > 1  # the order changes from layout to layout: the slot letter doesn't name a model
+    assert R.schedule([3, 7], 4, 1, seed=5) == [t for t in R.schedule([3, 7, 9], 4, 1, seed=5) if t["layout"] != 9]
+
+
+def test_finished_trials_skips_redone_keeps_unscored(tmp_path):
+    rows = [{"layout": 1, "label": "SIM", "attempt": 0, "score": "placed", "redo": False},
+            {"layout": 1, "label": "REAL", "attempt": 0, "score": None, "redo": False},  # to be scored from video
+            {"layout": 2, "label": "SIM", "attempt": 0, "score": "grasped", "redo": True},
+            {"layout": 2, "label": "SIM", "attempt": 1, "score": "wrong_placed", "redo": False}]
+    (tmp_path / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    assert R.finished_trials(tmp_path) == {(1, "SIM", 0), (1, "REAL", 0), (2, "SIM", 1)}
+    assert R.finished_trials(tmp_path / "nowhere") == set()
+
+
+def test_reconnecting_policy_reconnects_once_and_passes_server_errors_on():
+    made = []
+
+    class Flaky:
+        metadata = {"m": 1}
+
+        def __init__(self, url):
+            self.dead = len(made) == 0  # the first connection has gone away
+            made.append(self)
+
+        def infer(self, obs):
+            if self.dead:
+                raise ConnectionError("closed")
+            if obs.get("bad"):
+                raise RuntimeError("policy server error: traceback")
+            return {"actions": np.zeros((10, 6))}
+
+        def close(self):
+            pass
+
+    p = R.ReconnectingPolicy("ws://x", connect=Flaky)
+    assert p.infer({})["actions"].shape == (10, 6) and p.reconnects == 1 and len(made) == 2
+    with pytest.raises(RuntimeError):
+        p.infer({"bad": True})
+    assert len(made) == 2  # a server-side error is not a reason to reconnect
+
+
+def test_stage_scores_are_ordered_and_wrong_block_has_no_stage():
+    assert [R.STAGE[R.SCORES[k]] for k in "nrgop"] == [0, 1, 2, 3, 4]
+    assert R.STAGE.get(R.SCORES["w"]) is None and R.STAGE.get(R.SCORES["x"]) is None
+
+
+def test_score_real_test_summary_and_pairs(tmp_path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("score", "scripts/score_real_test.py")
+    S = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(S)
+    rows = []
+    for lid in range(1, 11):  # A places on every layout, B only on the first two; one redo and one unscored row
+        rows.append({"layout": lid, "label": "A", "attempt": 0, "score": "placed", "redo": False})
+        rows.append({"layout": lid, "label": "B", "attempt": 0, "score": "placed" if lid <= 2 else "wrong_placed",
+                     "redo": False})
+    rows += [{"layout": 1, "label": "B", "attempt": 0, "score": "neither", "redo": True},
+             {"layout": 2, "label": "B", "attempt": 0, "score": None, "redo": False}]
+    (tmp_path / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    loaded = S.load([tmp_path])
+    s = S.summarise(loaded)
+    assert s["A"]["placed"]["k"] == 10 and s["B"]["n"] == 10 and s["B"]["placed"]["k"] == 2
+    assert s["B"]["wrong_block"]["k"] == 8 and s["B"]["reached"]["k"] == 2  # a wrong block is below every stage
+    (p,) = S.paired(loaded)
+    assert (p["placed_only_a"], p["placed_only_b"], p["n"]) == (8, 0, 10) and p["p_placed"] < 0.01
+    lo, hi = S.wilson(77, 100)
+    assert abs(lo - 0.68) < 0.01 and abs(hi - 0.84) < 0.01
+    assert S.sign_test(0, 0) == 1.0 and S.sign_test(5, 5) == 1.0
+
+
+def test_a_late_reply_from_the_previous_model_is_never_taken_as_the_next_ones():
+    """A trial ended mid-query leaves that model's reply behind; the next warm-up must wait for its own answer."""
+    import threading
+
+    gate = threading.Event()
+
+    class Slow(R.MockPolicy):
+        def infer(self, obs):
+            gate.wait(2)
+            return {"actions": np.full((10, 6), 7.0)}
+
+    r, _ = make_runner(Slow())
+    r.tick.refresh()
+    r.worker.submit({**r.tick.obs, "prompt": "x"}, r.clock(), r.arm.state(), r._next_gen())  # in flight
+    threading.Timer(0.2, gate.set).start()
+    seen = []
+
+    class Next(R.MockPolicy):
+        def infer(self, obs):
+            seen.append(True)
+            return super().infer(obs)
+
+    r.use(Next())  # waits for the stale query and drops it
+    assert r.worker.poll() is None and not r.worker.busy
+    r.warm_up("x")
+    assert seen == [True]
+
+
+class FlakyCam:
+    """Stands in for OpenCVCamera: read_latest raises while `broken`; connect() fails `connect_failures` times."""
+
+    def __init__(self, connect_failures=0):
+        self.broken, self.connect_failures, self.connects, self.disconnects = False, connect_failures, 0, 0
+        self.use_rgb = True
+
+    @property
+    def is_connected(self):
+        return not self.broken
+
+    def connect(self, *a, **kw):
+        self.connects += 1
+        if self.connect_failures > 0:
+            self.connect_failures -= 1
+            raise ConnectionError("not there yet")
+        self.broken = False
+
+    def disconnect(self):
+        self.disconnects += 1
+
+    def read_latest(self, *a, **kw):
+        if self.broken:
+            raise TimeoutError("latest frame is too old")
+        return np.full((480, 640, 3), 7, np.uint8)
+
+
+def wait_for(cond, timeout=5.0):
+    t_end = time.time() + timeout
+    while time.time() < t_end:
+        if cond():
+            return True
+        time.sleep(0.01)
+    return False
+
+
+def test_guarded_camera_returns_last_frame_and_reconnects():
+    cam = FlakyCam(connect_failures=2)
+    g = R.GuardedCamera(cam, "wrist", retry_s=0.05, settle_s=0.05)
+    assert g.read_latest()[0, 0, 0] == 7 and g.ok and g.is_connected and g.use_rgb
+    cam.broken = True
+    assert g.read_latest()[0, 0, 0] == 7  # the last good frame, no exception
+    assert not g.ok and g.is_connected and g.drops == 1  # still "connected": the follower keeps taking commands
+    assert wait_for(lambda: cam.connects == 3 and not g._fixing)  # two failed connects, then success
+    g.read_latest()
+    assert g.ok and g.drops == 1
+
+
+def test_guarded_camera_that_recovers_by_itself_is_not_reconnected():
+    cam = FlakyCam()
+    g = R.GuardedCamera(cam, "front", retry_s=0.05, settle_s=0.2)
+    g.read_latest()
+    cam.broken = True
+    g.read_latest()
+    cam.broken = False  # stream comes back within the settle time
+    assert wait_for(lambda: not g._fixing)
+    g.read_latest()
+    assert g.ok and cam.connects == 0 and cam.disconnects == 0
+
+
+def test_camera_drop_ends_the_trial_and_holds_the_arm():
+    cams = {"front": FlakyCam(), "wrist": FlakyCam()}
+    robot = R.DryRobot(cams)
+    robot.connect()
+    cams["wrist"].connect_failures = 1000  # unplugged from here on
+    R.guard_cameras(robot)
+    robot.cameras["wrist"].retry_s = robot.cameras["wrist"].settle_s = 0.05
+    args = SimpleNamespace(calib=R.CALIB, max_step=0.15, vmax=1.5, mode="sync", execute=5, time_limit=3.0)
+    runner = R.Runner(robot, R.MockPolicy(latency_s=0.05), args, FakeKeys())
+    threading.Timer(0.8, lambda: setattr(cams["wrist"], "broken", True)).start()
+    res = runner.trial("x", None)
+    assert res["end"] == "camera dropped" and res["duration_s"] < 2.0
+    assert runner.cams_down() == ["wrist"]
+    sent_before = len(robot.arm.sent)
+    runner.hold()  # the follower still takes commands with the camera down
+    assert len(robot.arm.sent) == sent_before + 1
+    cams["wrist"].connect_failures = 0  # plugged back in
+    assert wait_for(lambda: (robot.get_observation() is not None) and not runner.cams_down())
