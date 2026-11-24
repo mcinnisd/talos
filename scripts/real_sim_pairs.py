@@ -92,6 +92,8 @@ def main() -> None:
         ep = set_layout(w, keys[lid])
         assert ep.prompt == cards[lid]["prompt"], (lid, ep.prompt, cards[lid]["prompt"])  # the same layout as the card
         z = np.load(args.run / f"{r['trial']}.npz")
+        if "query_t_obs" not in z.files:  # a trial with no policy reply
+            continue
         t_log, s_log = z["log_t"], z["log_state"]
         blocks = np.array([[b["forward_cm"], b["left_cm"]] for b in cards[lid]["blocks"]]) / 100
         for qi in range(min(args.queries, len(z["query_t_obs"]))):

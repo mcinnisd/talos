@@ -88,7 +88,7 @@ def main() -> None:
         px = np.array([p for _, k, p, _ in rows if sel(k)])
         cm = np.array([c for _, k, _, c in rows if sel(k)])
         if len(px):
-            print(f"{name:6s} (n={len(px)}): median {np.linalg.norm(px, axis=1).__array__().__abs__().__array__().mean() if False else np.median(np.linalg.norm(px, axis=1)):.1f} px "
+            print(f"{name:6s} (n={len(px)}): median {np.median(np.linalg.norm(px, axis=1)):.1f} px "
                   f"away; median offset {np.median(cm[:, 0]):+.1f} cm forward, {np.median(cm[:, 1]):+.1f} cm left "
                   f"(per-object spread sd {cm[:, 0].std():.1f} / {cm[:, 1].std():.1f} cm)")
 

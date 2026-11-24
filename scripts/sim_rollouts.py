@@ -30,7 +30,8 @@ def real_starts(run: Path) -> dict[int, np.ndarray]:
     out = {}
     for line in (run / "results.jsonl").read_text().splitlines():
         r = json.loads(line)
-        if r.get("layout") is not None and r["layout"] not in out and "q_start" in r:
+        if (r.get("layout") is not None and r["layout"] not in out and "q_start" in r and not r.get("redo")
+                and r.get("score") is not None):
             out[r["layout"]] = np.array(r["q_start"])
     return out
 

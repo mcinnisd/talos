@@ -82,6 +82,11 @@ REST_TOL = np.radians(8.0)
 # jaw tips dragged on 13 of those poses), and the real arm sits a few degrees lower than the sim at the shoulder.
 FOLD_RETRACT = np.radians([0.0, -40.0, -20.0])  # added to pan, shoulder_lift, elbow_flex
 FOLD_WRIST_FLEX = np.radians(90.0)
+# The folded shoulder rests on its hard stop, which on the real arm may read a few degrees off REST_SIM's -104 (11-17's
+# first start read -100): at the last waypoint the shoulder gets a wider tolerance, and a fold that has stopped moving
+# with every joint within REST_TOL counts as arrived instead of pushing for 30 s.
+FOLD_DONE_TOL = np.radians([3.0, 6.0, 3.0, 3.0, 3.0])
+FOLD_STALL_S, FOLD_STALL_RAD = 1.0, np.radians(0.3)
 JOINT_LO = np.radians([-110.0, -104.0, -96.0, -95.0, -157.0, -10.0])  # sim joint ranges (lift: the folded stop)
 JOINT_HI = np.radians([110.0, 100.0, 96.0, 95.0, 162.0, 100.0])
 SCORES = {"p": "placed", "o": "over_bowl", "g": "grasped", "r": "reached", "n": "neither",
@@ -278,6 +283,13 @@ def schedule(layout_ids: list[int], n_models: int, attempts: int = 1, seed: int 
             order = np.random.default_rng([int(seed), int(lid), att]).permutation(n_models)
             out += [{"layout": int(lid), "attempt": att, "slot": slot, "model": int(m)} for slot, m in enumerate(order)]
     return out
+
+
+def scrub(text: str, urls: list[str]) -> str:
+    """Error text without the server URLs (a URL can name the model, which would unblind the run)."""
+    for u in urls:
+        text = text.replace(u, "<server>").replace(u.split("://")[-1], "<server>")
+    return text
 
 
 def finished_trials(out: Path) -> set[tuple]:
@@ -479,6 +491,8 @@ class Runner:
         vmax[5] *= 5
         self.vmax = vmax
         self.quit = False
+        self.urls: list[str] = []  # scrubbed out of printed errors (blind runs)
+        self.gen = 0  # request tag; keeps counting across trials so a late reply from an earlier one is never used
         self.cams = [c for c in getattr(robot, "cameras", {}).values() if isinstance(c, GuardedCamera)]
 
     def cams_down(self) -> list[str]:
@@ -488,9 +502,19 @@ class Runner:
     def clock(self) -> float:
         return time.perf_counter() - self.t0
 
+    def drain(self, timeout_s: float = 15.0) -> None:
+        """Wait for a request still in flight (a trial can end while one is out) and throw its reply away."""
+        t_end = time.perf_counter() + timeout_s
+        while self.worker.busy and time.perf_counter() < t_end:
+            self.tick.refresh()
+            time.sleep(1 / CONTROL_HZ)
+        if self.worker.busy:
+            raise RuntimeError("policy request still in flight after 15 s")
+        self.worker.poll()
+
     def use(self, client) -> None:
         """Route the next queries to `client` (interleaved runs switch model between trials, never inside one)."""
-        assert not self.worker.busy
+        self.drain()
         self.client = self.worker.client = client
 
     def hold(self) -> None:
@@ -503,6 +527,7 @@ class Runner:
     def warm_up(self, prompt: str) -> float:
         """One query with the arm still (the server JIT-compiles on its first call). Returns the round trip in s."""
         self.tick.refresh()
+        self.drain()
         t = self.clock()
         self.worker.submit({**self.tick.obs, "prompt": prompt}, t, self.arm.state(), -1)
         while (r := self.worker.poll()) is None:
@@ -519,7 +544,9 @@ class Runner:
         q_start = self.arm.state().copy()
         t_start = self.clock()
         ex = ChunkExecutor(q_start, dt_pol, "naive" if sync else a.mode, vmax=self.vmax)
-        gen, frozen, auto_freezes, hand_freezes, next_req = 0, False, [], 0, 0.0
+        self.drain()
+        self.gen += 1
+        gen, frozen, auto_freezes, hand_freezes, next_req = self.gen, False, [], 0, 0.0
         log = {k: [] for k in ("t", "state", "cmd", "sent", "frozen")}
         queries = {k: [] for k in ("t_obs", "t_arrive", "actions", "image", "wrist_image")}
         next_frame, end, overruns, frames0 = 0.0, "time limit", 0, self.sink.written
@@ -568,7 +595,7 @@ class Runner:
                     break
                 r = self.worker.poll()
                 if r is not None and r.error:
-                    freeze(f"policy error {r.error}")
+                    freeze(f"policy error {scrub(r.error, self.urls)}")
                 elif r is not None and r.gen == gen and not frozen:
                     acts = r.actions[: a.execute] if sync else r.actions
                     t_obs = r.t_obs - t_start
@@ -616,6 +643,7 @@ class Runner:
                 time.sleep(max(0.0, spare))
         finally:
             self.sink.close_video()
+            self.gen = gen
         self.hold()
         lat = np.array(self.worker.latencies[lat0:]) if len(self.worker.latencies) > lat0 else np.array([np.nan])
         dur = self.clock() - t_start
@@ -634,6 +662,7 @@ class Runner:
         path = fold_waypoints(self.arm.state())
         cmd = self.arm.state().copy()
         paused, t_end, i = False, time.perf_counter() + timeout_s, 0
+        recent: list[tuple[float, np.ndarray]] = []
         while time.perf_counter() < t_end:
             t_tick = time.perf_counter()
             k = self.keys.get()
@@ -654,11 +683,18 @@ class Runner:
                 cmd = cmd + np.clip(goal - cmd, -FOLD_SPEED / CONTROL_HZ, FOLD_SPEED / CONTROL_HZ)
                 self.arm.command(cmd)
                 last = i == len(path) - 1
-                if np.abs(self.arm.state()[:5] - goal[:5]).max() < np.radians(3 if last else 6):
-                    if last:
+                q = self.arm.state()
+                err = np.abs(q[:5] - goal[:5])
+                if last:
+                    now = time.perf_counter()
+                    recent = [(t, x) for t, x in recent if now - t <= FOLD_STALL_S] + [(now, q[:5].copy())]
+                    still = now - recent[0][0] >= 0.9 * FOLD_STALL_S and np.ptp([x for _, x in recent], 0).max() < FOLD_STALL_RAD
+                    if (err < FOLD_DONE_TOL).all() or (still and off_rest(q) is None):
+                        self.hold()
                         return True
+                elif err.max() < np.radians(6):
                     i += 1
-                    cmd = self.arm.state().copy()
+                    cmd = q.copy()
             self.show(None, "folding back to rest")
             time.sleep(max(0.0, 1 / CONTROL_HZ - (time.perf_counter() - t_tick)))
         return False
@@ -790,6 +826,7 @@ def main() -> None:
     try:
         with Keys() as keys:
             runner = Runner(robot, client, args, keys, view, scene_cam)
+            runner.urls = [u for u in urls if u != "mock"]
             print(f"warming up {len(clients)} polic{'ies' if multi else 'y'} (first call compiles)...", flush=True)
             for c in clients:
                 runner.use(c)
@@ -831,12 +868,19 @@ def main() -> None:
                     print(f"   {', '.join(down)} camera still reconnecting (check its cable); Enter again once the "
                           "message says it is back", flush=True)
                     continue
+                if (out / f"{name}.mp4").exists():  # an unscored earlier attempt (resume): keep its files
+                    keep = f"{name}_unscored{int(time.time())}"
+                    for ext in (".mp4", ".npz", "_start.png", "_end.png"):
+                        if (out / f"{name}{ext}").exists():
+                            (out / f"{name}{ext}").rename(out / f"{keep}{ext}")
+                    print(f"   (an earlier unscored attempt's files are kept as {keep}.*)", flush=True)
                 runner.use(clients[T["model"]])
                 if multi:  # the connection may have sat idle through the other models' turns: wake it with the arm still
                     try:
                         runner.warm_up(prompt)
                     except RuntimeError as e:
-                        print(f"   {who} did not answer ({str(e)[:200]}). Enter = try again, s = skip, q = quit",
+                        print(f"   {who} did not answer ({scrub(str(e), urls)[:200]}). Enter = try again, s = skip, "
+                              "q = quit",
                               flush=True)
                         continue
                 runner.tick.refresh()
@@ -892,9 +936,14 @@ def main() -> None:
     finally:
         try:
             if runner is not None:
-                runner.tick.refresh()
-                runner.hold()
-                if not args.dry_run and not at_rest(runner.tick.obs):
+                try:
+                    runner.tick.refresh()
+                    runner.hold()
+                    extended = not at_rest(runner.tick.obs)
+                except Exception as e:  # noqa: BLE001 - can't read the arm: assume it is out
+                    print(f"could not read the arm at exit ({e})", flush=True)
+                    extended = True
+                if not args.dry_run and extended:
                     robot.config.disable_torque_on_disconnect = False
                     print("arm is not at rest: torque left ON so it holds. Support it before cutting power "
                           "(or run again and fold back).", flush=True)
