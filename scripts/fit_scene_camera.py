@@ -37,6 +37,8 @@ def real_masks(run: Path, per_trial: int, dark: int = 70, diff: int = 40):
         if not f.exists():
             continue
         z = np.load(f)
+        if "query_image" not in z:  # the trial ended before the first policy reply
+            continue
         imgs = z["query_image"].astype(np.int16)
         if len(imgs) < 6:
             continue

@@ -76,12 +76,12 @@ FOLD_SPEED = 0.5  # rad/s per joint when folding back between trials
 # every trial started with wrist_roll at -83..-110 deg and the start pose drifted all session, because each fold-back
 # aimed at the previous trial's start and stopped 3 deg short.
 REST_TOL = np.radians(8.0)
-# Fold-back path: retract (shoulder back, elbow, wrist up; base and roll still), swing to rest, settle. Checked in sim
-# FK against the 47 end poses of the 2026-11-17 run (scratch analysis, not in the repo): >= 12 mm table clearance after
-# the retract step, median 105 mm. The old straight path swung the base while the jaws were still at the table (the
-# jaw tips dragged on 13 of those poses), and the real arm sits a few degrees lower than the sim at the shoulder.
-FOLD_RETRACT = np.radians([0.0, -40.0, -20.0])  # added to pan, shoulder_lift, elbow_flex
-FOLD_WRIST_FLEX = np.radians(90.0)
+# Fold-back path, one group of joints at a time: (1) shoulder_lift back to rest while wrist_flex curls to rest,
+# (2) elbow_flex folds, (3) base and wrist roll swing to rest, the arm already folded. The first version (retract
+# lift/elbow by a fixed amount, swing, then fold lift and elbow together) could let the forearm sweep down through the
+# table when the elbow finished before the lift (review of PR #10). Sim FK over 159 random table-touching end poses
+# within 15-40 cm reach: the old path went below the table on 29, this one on none; on the 2026-11-17 end pose it
+# keeps 33 mm. The straight path before both swung the base with the jaws at the table (they dragged on 2026-11-17).
 # The folded shoulder rests on its hard stop, which on the real arm may read a few degrees off REST_SIM's -104 (11-17's
 # first start read -100): at the last waypoint the shoulder gets a wider tolerance, and a fold that has stopped moving
 # with every joint within REST_TOL counts as arrived instead of pushing for 30 s.
@@ -451,16 +451,14 @@ def off_rest(q: np.ndarray) -> str | None:
 
 
 def fold_waypoints(q_end: np.ndarray) -> list[np.ndarray]:
-    """From wherever a trial ended to REST_SIM without swinging along the table (see FOLD_RETRACT)."""
+    """From wherever a trial ended to REST_SIM, one joint group at a time (see the fold-back comment at the top)."""
     q_end = np.asarray(q_end, float)
     if off_rest(q_end) is None:
         return [REST_SIM.copy()]
     w1 = q_end.copy()
-    w1[:3] += FOLD_RETRACT
-    w1[3] = FOLD_WRIST_FLEX
-    w1 = np.clip(w1, JOINT_LO, JOINT_HI)
-    w2 = REST_SIM.copy()
-    w2[1:3] = w1[1:3]
+    w1[[1, 3]] = REST_SIM[[1, 3]]  # lift back to rest, wrist curls up
+    w2 = w1.copy()
+    w2[2] = REST_SIM[2]  # elbow folds: the arm is now folded, only base / roll / gripper still off
     return [w1, w2, REST_SIM.copy()]
 
 
@@ -697,16 +695,17 @@ class Runner:
                 last = i == len(path) - 1
                 q = self.arm.state()
                 err = np.abs(q[:5] - goal[:5])
+                now = time.perf_counter()
+                recent = [(t, x) for t, x in recent if now - t <= FOLD_STALL_S] + [(now, q[:5].copy())]
+                still = now - recent[0][0] >= 0.9 * FOLD_STALL_S and np.ptp([x for _, x in recent], 0).max() < FOLD_STALL_RAD
                 if last:
-                    now = time.perf_counter()
-                    recent = [(t, x) for t, x in recent if now - t <= FOLD_STALL_S] + [(now, q[:5].copy())]
-                    still = now - recent[0][0] >= 0.9 * FOLD_STALL_S and np.ptp([x for _, x in recent], 0).max() < FOLD_STALL_RAD
                     if (err < FOLD_DONE_TOL).all() or (still and off_rest(q) is None):
                         self.hold()
                         return True
-                elif err.max() < np.radians(6):
+                elif err.max() < np.radians(6) or (still and err.max() < REST_TOL):  # the lift waypoint is the hard stop
                     i += 1
                     cmd = q.copy()
+                    recent = []
             self.show(None, "folding back to rest")
             time.sleep(max(0.0, 1 / CONTROL_HZ - (time.perf_counter() - t_tick)))
         return False
@@ -793,7 +792,7 @@ def main() -> None:
     if old is not None:
         out, run_name = args.resume.expanduser(), old["run"]
         done = finished_trials(out)
-        trials = [t for t in trials if (t["layout"], labels[t["model"]], t["attempt"]) not in done]
+        trials = [t for t in trials if (t.get("layout"), labels[t["model"]], t["attempt"]) not in done]
         print(f"resuming {run_name}: {len(done)} trials already scored, {len(trials)} to go", flush=True)
     else:
         run_name = time.strftime("%Y%m%d-%H%M%S") + ("_" + "+".join(labels) if any(labels) else "")
@@ -866,7 +865,8 @@ def main() -> None:
                     i += 1
                     continue
                 if k == "f":
-                    print("   folding to rest..." if runner.fold_to_rest() else
+                    print("   folding to rest...", flush=True)
+                    print("   at rest" if runner.fold_to_rest() else
                           "   did not reach rest (stopped, or blocked for 30 s)", flush=True)
                     continue
                 if k not in ("\n", "\r"):

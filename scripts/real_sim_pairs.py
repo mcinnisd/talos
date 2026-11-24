@@ -96,6 +96,8 @@ def main() -> None:
             continue
         t_log, s_log = z["log_t"], z["log_state"]
         blocks = np.array([[b["forward_cm"], b["left_cm"]] for b in cards[lid]["blocks"]]) / 100
+        if "query_t_obs" not in z:  # the trial ended before the first policy reply
+            continue
         for qi in range(min(args.queries, len(z["query_t_obs"]))):
             state = s_log[int(np.argmin(np.abs(t_log - z["query_t_obs"][qi])))].copy()
             if args.precontact_cm is not None:

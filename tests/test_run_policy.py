@@ -253,6 +253,11 @@ def test_score_real_test_summary_and_pairs(tmp_path):
     assert s["B"]["wrong_block"]["k"] == 8 and s["B"]["reached"]["k"] == 2  # a wrong block is below every stage
     (p,) = S.paired(loaded)
     assert (p["placed_only_a"], p["placed_only_b"], p["n"]) == (8, 0, 10) and p["p_placed"] < 0.01
+    second = tmp_path / "second"  # a second run folder over the same layouts: its cells must not overwrite the first's
+    second.mkdir()
+    (second / "results.jsonl").write_text("\n".join(json.dumps({**r, "run": "second"}) for r in rows) + "\n")
+    (p,) = S.paired(S.load([tmp_path, second]))
+    assert (p["placed_only_a"], p["n"]) == (16, 20)
     lo, hi = S.wilson(77, 100)
     assert abs(lo - 0.68) < 0.01 and abs(hi - 0.84) < 0.01
     assert S.sign_test(0, 0) == 1.0 and S.sign_test(5, 5) == 1.0
@@ -374,11 +379,13 @@ def test_off_rest_and_fold_waypoints():
     assert len(R.fold_waypoints(R.REST_SIM + np.radians(2))) == 1  # already at rest: straight there
     reach = np.radians([-20.0, -9.0, -1.0, 54.0, -88.0, 38.0])  # a real trial's end pose
     w1, w2, w3 = R.fold_waypoints(reach)
-    assert w1[0] == reach[0] and w1[4] == reach[4]  # the retract step does not swing the base or roll the wrist
-    assert w1[1] < reach[1] and np.isclose(w1[3], R.FOLD_WRIST_FLEX)
-    assert np.allclose(w2[[0, 3, 4, 5]], R.REST_SIM[[0, 3, 4, 5]]) and np.allclose(w2[1:3], w1[1:3])
-    assert np.allclose(w3, R.REST_SIM)
-    assert (w1 >= R.JOINT_LO).all() and (w1 <= R.JOINT_HI).all()
+    # 1: lift back + wrist up, nothing else moves
+    assert np.allclose(w1[[1, 3]], R.REST_SIM[[1, 3]]) and np.allclose(w1[[0, 2, 4, 5]], reach[[0, 2, 4, 5]])
+    # 2: then the elbow folds; base and roll still where the trial left them
+    assert np.allclose(w2[1:4], R.REST_SIM[1:4]) and np.allclose(w2[[0, 4, 5]], reach[[0, 4, 5]])
+    assert np.allclose(w3, R.REST_SIM)  # 3: swing base / roll with the arm folded
+    for w in (w1, w2, w3):
+        assert (w >= R.JOINT_LO).all() and (w <= R.JOINT_HI).all()
 
 
 def test_fold_to_rest_from_a_trial_end_and_from_a_twisted_wrist():
@@ -436,3 +443,10 @@ def test_fold_counts_a_shoulder_resting_short_of_rest_as_arrived():
 def test_scrub_hides_server_urls():
     url = "wss://ta-01-real-model-8000.w.modal.host"
     assert "real-model" not in R.scrub(f"ConnectionClosed: {url} went away", [url])
+
+
+def test_resume_with_a_prompt_trial_does_not_need_a_layout(tmp_path):
+    (tmp_path / "results.jsonl").write_text('{"layout": null, "label": "SIM", "attempt": 0, "score": "p"}\n')
+    done = R.finished_trials(tmp_path)
+    trial = {"L": None, "prompt": "pick", "model": 0, "slot": 0, "attempt": 0}
+    assert (trial.get("layout"), "SIM", trial["attempt"]) not in done
