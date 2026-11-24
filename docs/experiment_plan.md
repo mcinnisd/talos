@@ -201,5 +201,5 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   drifted ~25 deg over the session and the jaw tips dragged on the table); (2) a trial starts only with every arm
   joint within 8 deg of rest (`f` folds there); (3) a camera dropout ends the trial unscored and reruns it with the
   same model instead of ending the run. The 2026-11-17 session (layouts 1–10, all under the lamp, wrist rolled ~90 deg
-  at every start, scene camera moved since the demos) is kept as a separate robustness result, not merged with the
+  at every start, objects ~9 cm off their cards) is kept as a separate robustness result, not merged with the
   rerun.

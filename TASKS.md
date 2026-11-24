@@ -272,10 +272,12 @@ Gotchas learned:
 ## Scored real test (2026-11-17) — docs/results/real_test_2026-11-17.md
 
 - [x] Layouts 1–10 run interleaved + blind (40 scored trials): SIMREAL placed 3/10 (reached 8/10), REAL 0/10 (reached 2), REAL2K 0/10 (reached 3), SIM 0/10 (canned swing, ignores the scene). Only SIMREAL > SIM is significant (p = 0.04)
-- [x] Off-plan conditions found: wrist_roll −83..−110 deg at every start and drifting; scene camera moved since 10-21; lamp on all 10 layouts; jaw tips dragging on fold-back
+- [x] Off-plan conditions found: wrist_roll −83..−110 deg at every start and drifting; objects ~9 cm off their cards (the scene camera did NOT move: corrected 11-24); lamp on all 10 layouts; jaw tips dragging on fold-back
 - [x] Runner: GuardedCamera — camera dropouts no longer end the run; the trial is redone unscored (d1d2778). Real reconnect on the Pi ~6 s
 - [x] Runner: fold-back to fixed REST_SIM via retract → swing → settle (sim FK on the 47 end poses: ≥12 mm clearance after the retract, median 105 mm); start refused unless every arm joint is within 8 deg of rest (`f` = fold to rest); tests; deployed to the Pi + real-camera dry run
 - [x] Remote access: Tailscale (userspace, no root) on the Pi as a user service; Mac app; `ssh talos-remote` from any network
-- [ ] When back: check wrist_roll calibration (physical neutral should read ~0 deg); recalibrate the scene camera; strain-relieve or replace the wrist camera cable
+- [ ] When back: check wrist_roll calibration (physical neutral should read ~0 deg); strain-relieve or replace the wrist camera cable; place objects on the live-view outlines
 - [ ] Rerun layouts 1–20 (decide per-layout lighting vs lamp-only first); add any new model as a 5th entry in the same run
-- [ ] Real→sim loop step 1 (David to OK): where does SIM break on real frames — swap scene / wrist / state between real and sim renders of the same layout and pose, measure action change
+- [x] Real→sim step 1 (docs/results/real_to_sim_step1.md): in sim, SIM places 8/10 test layouts from rest vs 1/10 from the Nov 17 start poses — the rolled wrist broke it; scene camera unmoved; objects ~9 cm forward of cards on both dates; image swaps move every model ~2x its noise; early-targeting can't be read before ~3 s (expert too)
+- [ ] Finish SIMREAL sim rollouts rest vs real start (~$0.30, cut off 11-24)
+- [ ] Sim data: start-pose variety well beyond ±3 deg (wrist roll especially) for the next sim/hybrid training run

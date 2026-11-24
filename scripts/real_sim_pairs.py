@@ -69,6 +69,9 @@ def main() -> None:
     ap.add_argument("run", type=Path)
     ap.add_argument("--queries", type=int, default=3, help="first N queries of each trial")
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--precontact-cm", type=float, default=None,
+                    help="keep every query (up to --queries) whose jaw tips are at least this far from every card block, "
+                         "instead of only the first few: later moments while the static sim layout still holds")
     ap.add_argument("--all-trials", action="store_true", help="also unscored and redone trials (an informal run)")
     ap.add_argument("--rest-roll", action="store_true",
                     help="set wrist_roll in the state (and the sim render) to the rest value: separates the start pose "
@@ -90,8 +93,15 @@ def main() -> None:
         assert ep.prompt == cards[lid]["prompt"], (lid, ep.prompt, cards[lid]["prompt"])  # the same layout as the card
         z = np.load(args.run / f"{r['trial']}.npz")
         t_log, s_log = z["log_t"], z["log_state"]
+        blocks = np.array([[b["forward_cm"], b["left_cm"]] for b in cards[lid]["blocks"]]) / 100
         for qi in range(min(args.queries, len(z["query_t_obs"]))):
             state = s_log[int(np.argmin(np.abs(t_log - z["query_t_obs"][qi])))].copy()
+            if args.precontact_cm is not None:
+                w.data.qpos[:6] = state
+                mujoco.mj_kinematics(w.model, w.data)
+                jaw = w.data.site_xpos[w.model.site("gripperframe").id][:2]
+                if np.linalg.norm(blocks - jaw, axis=1).min() < args.precontact_cm / 100:
+                    break  # from here on the arm may have touched the real blocks
             if args.rest_roll:
                 state[4] = V5_REST[4]
             w.data.qpos[:6] = state

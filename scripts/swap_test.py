@@ -40,9 +40,12 @@ def run(args) -> None:
         from sim.policy_client import PolicyClient
         client = PolicyClient(args.url)
     n = len(z["state"])
-    acts = np.zeros((n, len(COMBOS), 10, 6), np.float32)
+    acts = np.full((n, len(COMBOS), 10, 6), np.nan, np.float32)  # combos not asked stay NaN
+    ask = args.combos.split(",")
     for i in range(n):
         for c, combo in enumerate(COMBOS):
+            if combo not in ask:
+                continue
             acts[i, c] = np.asarray(client.infer(obs_for(z, i, combo))["actions"], float)[:10, :6]
         if i % 20 == 0:
             print(f"{i}/{n}", flush=True)
@@ -120,6 +123,7 @@ def main() -> None:
     r.add_argument("url")
     r.add_argument("--label", required=True)
     r.add_argument("--out", type=Path, required=True)
+    r.add_argument("--combos", default=",".join(COMBOS), help="subset of " + ",".join(COMBOS))
     a = sub.add_parser("analyze")
     a.add_argument("pairs", type=Path)
     a.add_argument("swaps", type=Path, nargs="+")
