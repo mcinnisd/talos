@@ -49,7 +49,9 @@ def load(runs: list[Path]) -> list[dict]:
                 continue
             r["stage"] = STAGE.get(r["score"], -1)  # wrong block: below every stage
             rows.append(r)
-    return rows
+    # one row per (run, layout, model, attempt): a trial scored twice (e.g. later from the video) counts once, last wins
+    last = {(r.get("run"), r["layout"], r.get("label", ""), r.get("attempt", 0)): r for r in rows}
+    return list(last.values())
 
 
 def summarise(rows: list[dict]) -> dict:

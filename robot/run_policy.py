@@ -72,6 +72,23 @@ JUMP_RAD = np.radians(30.0)
 TIME_LIMIT_S = 30.0
 REST_SIM = np.radians([3.2, -104.0, 85.9, 65.5, -3.4, 2.5])  # = sim/pickworld.py V5_REST (the real folded rest)
 FOLD_SPEED = 0.5  # rad/s per joint when folding back between trials
+# A trial starts only with every arm joint this close to REST_SIM (the sim starts within +-3 deg of it). On 2026-11-17
+# every trial started with wrist_roll at -83..-110 deg and the start pose drifted all session, because each fold-back
+# aimed at the previous trial's start and stopped 3 deg short.
+REST_TOL = np.radians(8.0)
+# Fold-back path: retract (shoulder back, elbow, wrist up; base and roll still), swing to rest, settle. Checked in sim
+# FK against the 47 end poses of the 2026-11-17 run (scratch analysis, not in the repo): >= 12 mm table clearance after
+# the retract step, median 105 mm. The old straight path swung the base while the jaws were still at the table (the
+# jaw tips dragged on 13 of those poses), and the real arm sits a few degrees lower than the sim at the shoulder.
+FOLD_RETRACT = np.radians([0.0, -40.0, -20.0])  # added to pan, shoulder_lift, elbow_flex
+FOLD_WRIST_FLEX = np.radians(90.0)
+# The folded shoulder rests on its hard stop, which on the real arm may read a few degrees off REST_SIM's -104 (11-17's
+# first start read -100): at the last waypoint the shoulder gets a wider tolerance, and a fold that has stopped moving
+# with every joint within REST_TOL counts as arrived instead of pushing for 30 s.
+FOLD_DONE_TOL = np.radians([3.0, 6.0, 3.0, 3.0, 3.0])
+FOLD_STALL_S, FOLD_STALL_RAD = 1.0, np.radians(0.3)
+JOINT_LO = np.radians([-110.0, -104.0, -96.0, -95.0, -157.0, -10.0])  # sim joint ranges (lift: the folded stop)
+JOINT_HI = np.radians([110.0, 100.0, 96.0, 95.0, 162.0, 100.0])
 SCORES = {"p": "placed", "o": "over_bowl", "g": "grasped", "r": "reached", "n": "neither",
           "w": "wrong_grasped", "x": "wrong_placed"}
 STAGE = {"neither": 0, "reached": 1, "grasped": 2, "over_bowl": 3, "placed": 4}  # wrong-block scores have no stage
@@ -275,6 +292,13 @@ def schedule(layout_ids: list[int], n_models: int, attempts: int = 1, seed: int 
     return out
 
 
+def scrub(text: str, urls: list[str]) -> str:
+    """Error text without the server URLs (a URL can name the model, which would unblind the run)."""
+    for u in urls:
+        text = text.replace(u, "<server>").replace(u.split("://")[-1], "<server>")
+    return text
+
+
 def finished_trials(out: Path) -> set[tuple]:
     """(layout, label, attempt) of every trial in <out>/results.jsonl that ran and was not redone. A trial saved
     without a score (Enter = score later from the video, or q at the score prompt) counts too: rerunning it would
@@ -416,6 +440,30 @@ class FrameSink:
                 self._q.task_done()
 
 
+def off_rest(q: np.ndarray) -> str | None:
+    """Which arm joint is furthest from REST_SIM, if any is beyond REST_TOL."""
+    d = np.asarray(q, float)[:5] - REST_SIM[:5]
+    j = int(np.abs(d).argmax())
+    if abs(d[j]) <= REST_TOL:
+        return None
+    names = ("shoulder_pan", "shoulder_lift", "elbow_flex", "wrist_flex", "wrist_roll")
+    return f"{names[j]} is {np.degrees(d[j]):+.0f} deg from rest"
+
+
+def fold_waypoints(q_end: np.ndarray) -> list[np.ndarray]:
+    """From wherever a trial ended to REST_SIM without swinging along the table (see FOLD_RETRACT)."""
+    q_end = np.asarray(q_end, float)
+    if off_rest(q_end) is None:
+        return [REST_SIM.copy()]
+    w1 = q_end.copy()
+    w1[:3] += FOLD_RETRACT
+    w1[3] = FOLD_WRIST_FLEX
+    w1 = np.clip(w1, JOINT_LO, JOINT_HI)
+    w2 = REST_SIM.copy()
+    w2[1:3] = w1[1:3]
+    return [w1, w2, REST_SIM.copy()]
+
+
 def chunk_jump(actions: np.ndarray, q_from: np.ndarray, limit: float = JUMP_RAD) -> str | None:
     """Describe the first arm joint that steps more than `limit` in one policy step, starting from q_from."""
     seq = np.vstack([np.asarray(q_from, float)[None, :5], np.asarray(actions, float)[:, :5]])
@@ -452,6 +500,7 @@ class Runner:
         vmax[5] *= 5
         self.vmax = vmax
         self.quit = False
+        self.urls: list[str] = []  # scrubbed out of printed errors (blind runs)
         self.cams = [c for c in getattr(robot, "cameras", {}).values() if isinstance(c, GuardedCamera)]
         self.gen = 0  # request tag; every warm-up and trial gets fresh ones, so a late reply is never mistaken
 
@@ -559,7 +608,7 @@ class Runner:
                 if r is not None and r.gen != gen:
                     pass  # from before a freeze: dropped
                 elif r is not None and r.error:
-                    freeze(f"policy error {r.error}")
+                    freeze(f"policy error {scrub(r.error, self.urls)}")
                 elif r is not None and r.gen == gen and not frozen:
                     acts = r.actions[: a.execute] if sync else r.actions
                     t_obs = r.t_obs - t_start
@@ -619,11 +668,13 @@ class Runner:
                 "video_fps": round((self.sink.written - frames0) / max(dur, 1e-6), 1),
                 "q_start": q_start.tolist(), "_log": log, "_queries": queries}
 
-    def fold_back(self, q_goal: np.ndarray) -> bool:
-        """Move slowly to q_goal (the trial's start pose). space pauses, q abandons. True if it got there."""
+    def fold_to_rest(self, timeout_s: float = 30.0) -> bool:
+        """Move slowly to REST_SIM along fold_waypoints. space pauses, q abandons. True if it got there."""
         self.tick.refresh()
+        path = fold_waypoints(self.arm.state())
         cmd = self.arm.state().copy()
-        paused, t_end = False, time.perf_counter() + 20
+        paused, t_end, i = False, time.perf_counter() + timeout_s, 0
+        recent: list[tuple[float, np.ndarray]] = []
         while time.perf_counter() < t_end:
             t_tick = time.perf_counter()
             k = self.keys.get()
@@ -640,11 +691,23 @@ class Runner:
                     cmd = self.arm.state().copy()
             self.tick.refresh()
             if not paused:
-                cmd = cmd + np.clip(q_goal - cmd, -FOLD_SPEED / CONTROL_HZ, FOLD_SPEED / CONTROL_HZ)
+                goal = path[i]
+                cmd = cmd + np.clip(goal - cmd, -FOLD_SPEED / CONTROL_HZ, FOLD_SPEED / CONTROL_HZ)
                 self.arm.command(cmd)
-                if np.abs(self.arm.state()[:5] - q_goal[:5]).max() < np.radians(3):
-                    return True
-            self.show(None, "folding back")
+                last = i == len(path) - 1
+                q = self.arm.state()
+                err = np.abs(q[:5] - goal[:5])
+                if last:
+                    now = time.perf_counter()
+                    recent = [(t, x) for t, x in recent if now - t <= FOLD_STALL_S] + [(now, q[:5].copy())]
+                    still = now - recent[0][0] >= 0.9 * FOLD_STALL_S and np.ptp([x for _, x in recent], 0).max() < FOLD_STALL_RAD
+                    if (err < FOLD_DONE_TOL).all() or (still and off_rest(q) is None):
+                        self.hold()
+                        return True
+                elif err.max() < np.radians(6):
+                    i += 1
+                    cmd = q.copy()
+            self.show(None, "folding back to rest")
             time.sleep(max(0.0, 1 / CONTROL_HZ - (time.perf_counter() - t_tick)))
         return False
 
@@ -775,6 +838,7 @@ def main() -> None:
     try:
         with Keys() as keys:
             runner = Runner(robot, client, args, keys, view, scene_cam)
+            runner.urls = [u for u in urls if u != "mock"]
             print(f"warming up {len(clients)} polic{'ies' if multi else 'y'} (first call compiles)...", flush=True)
             for c in clients:
                 runner.use(c)
@@ -791,16 +855,26 @@ def main() -> None:
                 if multi:
                     print(f"   trial {i + 1} of {len(trials)}: {who} ({T['slot'] + 1} of {len(clients)} on this layout"
                           + (f", attempt {T['attempt'] + 1}" if args.attempts > 1 else "") + ")", flush=True)
-                print("   set it up with the arm at rest (outlines in the view), then Enter = run, s = skip, q = quit"
-                      if T["slot"] == 0 and T["attempt"] == 0 else
-                      "   put the blocks back on the same outlines, then Enter = run, s = skip, q = quit", flush=True)
+                print("   set it up with the arm at rest (outlines in the view), then Enter = run, f = fold to rest, "
+                      "s = skip, q = quit" if T["slot"] == 0 and T["attempt"] == 0 else
+                      "   put the blocks back on the same outlines, then Enter = run, f = fold to rest, s = skip, q = quit",
+                      flush=True)
                 k = runner.idle(L, f"{who}: set up, then Enter" if multi else "set up, then Enter")
                 if k == "q":
                     break
                 if k == "s":
                     i += 1
                     continue
+                if k == "f":
+                    print("   folding to rest..." if runner.fold_to_rest() else
+                          "   did not reach rest (stopped, or blocked for 30 s)", flush=True)
+                    continue
                 if k not in ("\n", "\r"):
+                    continue
+                runner.tick.refresh()
+                if why := off_rest(runner.arm.state()):
+                    print(f"   not at rest ({why}): f = fold to rest first. If it is folded and still says this, "
+                          "the joint's calibration has shifted", flush=True)
                     continue
                 if down := runner.cams_down():
                     print(f"   {', '.join(down)} camera still reconnecting (check its cable); Enter again once the "
@@ -815,7 +889,8 @@ def main() -> None:
                     try:
                         runner.warm_up(prompt)
                     except RuntimeError as e:
-                        print(f"   {who} did not answer ({str(e)[:200]}). Enter = try again, s = skip, q = quit",
+                        print(f"   {who} did not answer ({scrub(str(e), urls)[:200]}). Enter = try again, s = skip, "
+                              "q = quit",
                               flush=True)
                         continue
                 runner.tick.refresh()
@@ -854,14 +929,14 @@ def main() -> None:
                 save_trial(out, name, res)
                 if runner.quit:
                     break
-                print("   holding. Enter = fold back to the start pose (space pauses it, q = quit and leave it here)",
+                print("   holding. Enter = fold back to rest (space pauses it, q = quit and leave it here)",
                       flush=True)
                 while (k := runner.idle(L, "Enter = fold back")) not in ("\n", "\r", "q"):
                     pass
                 if k == "q":
                     break
-                if not runner.fold_back(np.asarray(res["q_start"])):
-                    print("   did not reach the start pose (stopped, or blocked for 20 s): quitting with the arm holding",
+                if not runner.fold_to_rest():
+                    print("   did not reach rest (stopped, or blocked for 30 s): quitting with the arm holding",
                           flush=True)
                     break
                 if not redo:
@@ -871,9 +946,14 @@ def main() -> None:
     finally:
         try:
             if runner is not None:
-                runner.tick.refresh()
-                runner.hold()
-                if not args.dry_run and not at_rest(runner.tick.obs):
+                try:
+                    runner.tick.refresh()
+                    runner.hold()
+                    extended = not at_rest(runner.tick.obs)
+                except Exception as e:  # noqa: BLE001 - can't read the arm: assume it is out
+                    print(f"could not read the arm at exit ({e})", flush=True)
+                    extended = True
+                if not args.dry_run and extended:
                     robot.config.disable_torque_on_disconnect = False
                     print("arm is not at rest: torque left ON so it holds. Support it before cutting power "
                           "(or run again and fold back).", flush=True)

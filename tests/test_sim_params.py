@@ -1,6 +1,7 @@
 """Sim physics parameter files. Run: pytest -q"""
 
 import copy
+from pathlib import Path
 
 import mujoco
 import numpy as np
@@ -47,7 +48,7 @@ def test_v5_file_is_the_world_the_code_builds(worlds):
 
 def test_v5_file_gives_the_same_motion(worlds):
     from sim import eval_set
-    from tests.test_eval_set import FROZEN
+    FROZEN = Path(__file__).resolve().parent.parent / "docs" / "test_set" / "sim_eval_v5.json"  # = test_eval_set.FROZEN
 
     layout = eval_set.load(FROZEN)["layouts"][3]
     ends = []
