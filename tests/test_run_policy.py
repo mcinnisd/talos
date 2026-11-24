@@ -191,13 +191,13 @@ def test_schedule_runs_every_model_once_per_layout_in_a_seeded_order():
     assert R.schedule([3, 7], 4, 1, seed=5) == [t for t in R.schedule([3, 7, 9], 4, 1, seed=5) if t["layout"] != 9]
 
 
-def test_finished_trials_skips_redone_and_unscored(tmp_path):
+def test_finished_trials_skips_redone_keeps_unscored(tmp_path):
     rows = [{"layout": 1, "label": "SIM", "attempt": 0, "score": "placed", "redo": False},
             {"layout": 1, "label": "REAL", "attempt": 0, "score": None, "redo": False},  # to be scored from video
             {"layout": 2, "label": "SIM", "attempt": 0, "score": "grasped", "redo": True},
             {"layout": 2, "label": "SIM", "attempt": 1, "score": "wrong_placed", "redo": False}]
     (tmp_path / "results.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
-    assert R.finished_trials(tmp_path) == {(1, "SIM", 0), (2, "SIM", 1)}
+    assert R.finished_trials(tmp_path) == {(1, "SIM", 0), (1, "REAL", 0), (2, "SIM", 1)}
     assert R.finished_trials(tmp_path / "nowhere") == set()
 
 
@@ -256,6 +256,34 @@ def test_score_real_test_summary_and_pairs(tmp_path):
     lo, hi = S.wilson(77, 100)
     assert abs(lo - 0.68) < 0.01 and abs(hi - 0.84) < 0.01
     assert S.sign_test(0, 0) == 1.0 and S.sign_test(5, 5) == 1.0
+
+
+def test_a_late_reply_from_the_previous_model_is_never_taken_as_the_next_ones():
+    """A trial ended mid-query leaves that model's reply behind; the next warm-up must wait for its own answer."""
+    import threading
+
+    gate = threading.Event()
+
+    class Slow(R.MockPolicy):
+        def infer(self, obs):
+            gate.wait(2)
+            return {"actions": np.full((10, 6), 7.0)}
+
+    r, _ = make_runner(Slow())
+    r.tick.refresh()
+    r.worker.submit({**r.tick.obs, "prompt": "x"}, r.clock(), r.arm.state(), r._next_gen())  # in flight
+    threading.Timer(0.2, gate.set).start()
+    seen = []
+
+    class Next(R.MockPolicy):
+        def infer(self, obs):
+            seen.append(True)
+            return super().infer(obs)
+
+    r.use(Next())  # waits for the stale query and drops it
+    assert r.worker.poll() is None and not r.worker.busy
+    r.warm_up("x")
+    assert seen == [True]
 
 
 class FlakyCam:

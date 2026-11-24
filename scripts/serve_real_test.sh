@@ -7,7 +7,7 @@
 # Ctrl+C stops all four (check with `modal app list` afterwards; stop a leftover with `modal app stop -y <its ap-... id>`).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-MINUTES=${MINUTES:-180}
+MINUTES=${MINUTES:-180}  # at most 230: cloud/train_modal.py serve times out at 4 h
 MODAL=${MODAL:-.venv/bin/modal}
 LOGS=$(mktemp -d)
 # label : exp name : dataset key (picks the norm stats) : step

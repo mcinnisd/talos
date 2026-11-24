@@ -131,7 +131,9 @@ def pipeline(raw: str, dataset: str, exp_name: str, steps: int = 4000, skip_conv
     return f"{exp_name}: trained {steps} steps on {dataset}"
 
 
-@app.function(gpu="L4", volumes=VOLUMES, timeout=60 * 60 * 2)
+# Any free 24-48 GB GPU (inference only; Modal tries them in this order). The timeout must outlast --minutes:
+# Modal kills the function at its timeout whatever the loop is doing.
+@app.function(gpu=["L4", "A10G", "L40S"], volumes=VOLUMES, timeout=60 * 60 * 4)
 def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20, dataset: str = "v1") -> None:
     """Serve a fine-tuned checkpoint over openpi's websocket protocol through a Modal tunnel.
 

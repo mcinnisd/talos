@@ -159,6 +159,8 @@ class GuardedCamera:
             pass
 
     def read_latest(self, *a, **kw):
+        if self._fixing:  # the repair thread owns the capture: never touch it from the control loop meanwhile
+            return self.last if self.last is not None else np.full((480, 640, 3), 128, np.uint8)
         try:
             frame = self.cam.read_latest(*a, **kw)
         except Exception as e:  # noqa: BLE001 - stale frame, dead read thread, device gone
@@ -189,6 +191,11 @@ class GuardedCamera:
                     pass
                 self.disconnect()
                 try:
+                    path = getattr(getattr(self.cam, "config", None), "index_or_path", None)
+                    if isinstance(path, (str, Path)) and not Path(path).exists():
+                        raise ConnectionError(f"{path} not on USB (yet)")
+                    if hasattr(self.cam, "_cleanup_resources"):
+                        self.cam._cleanup_resources()  # a failed connect can leave a half-open capture / read thread
                     self.cam.connect()
                     self.cam.read_latest()
                     return
@@ -293,12 +300,14 @@ def scrub(text: str, urls: list[str]) -> str:
 
 
 def finished_trials(out: Path) -> set[tuple]:
-    """(layout, label, attempt) of every trial in <out>/results.jsonl that has a score and was not redone."""
+    """(layout, label, attempt) of every trial in <out>/results.jsonl that ran and was not redone. A trial saved
+    without a score (Enter = score later from the video, or q at the score prompt) counts too: rerunning it would
+    overwrite the recording its row points at."""
     done, path = set(), out / "results.jsonl"
     if path.exists():
         for line in path.read_text().splitlines():
             r = json.loads(line)
-            if not r.get("redo") and r.get("score") and r.get("layout") is not None:
+            if not r.get("redo") and r.get("layout") is not None:
                 done.add((r["layout"], r.get("label", ""), r.get("attempt", 0)))
     return done
 
@@ -492,8 +501,21 @@ class Runner:
         self.vmax = vmax
         self.quit = False
         self.urls: list[str] = []  # scrubbed out of printed errors (blind runs)
-        self.gen = 0  # request tag; keeps counting across trials so a late reply from an earlier one is never used
         self.cams = [c for c in getattr(robot, "cameras", {}).values() if isinstance(c, GuardedCamera)]
+        self.gen = 0  # request tag; every warm-up and trial gets fresh ones, so a late reply is never mistaken
+
+    def _next_gen(self) -> int:
+        self.gen += 1
+        return self.gen
+
+    def settle(self, timeout: float = 150.0) -> None:  # covers a reconnect (60 s open) plus a first-call compile
+        """Wait for any request still in flight (a trial ended mid-query), then drop its reply."""
+        t_end = time.perf_counter() + timeout
+        while self.worker.busy and time.perf_counter() < t_end:
+            time.sleep(0.05)
+        if self.worker.busy:
+            raise RuntimeError("the previous policy query never returned")
+        self.worker.poll()
 
     def cams_down(self) -> list[str]:
         """Names of the cameras that are dropped / reconnecting right now."""
@@ -502,19 +524,9 @@ class Runner:
     def clock(self) -> float:
         return time.perf_counter() - self.t0
 
-    def drain(self, timeout_s: float = 15.0) -> None:
-        """Wait for a request still in flight (a trial can end while one is out) and throw its reply away."""
-        t_end = time.perf_counter() + timeout_s
-        while self.worker.busy and time.perf_counter() < t_end:
-            self.tick.refresh()
-            time.sleep(1 / CONTROL_HZ)
-        if self.worker.busy:
-            raise RuntimeError("policy request still in flight after 15 s")
-        self.worker.poll()
-
     def use(self, client) -> None:
         """Route the next queries to `client` (interleaved runs switch model between trials, never inside one)."""
-        self.drain()
+        self.settle()
         self.client = self.worker.client = client
 
     def hold(self) -> None:
@@ -526,11 +538,11 @@ class Runner:
 
     def warm_up(self, prompt: str) -> float:
         """One query with the arm still (the server JIT-compiles on its first call). Returns the round trip in s."""
+        self.settle()
         self.tick.refresh()
-        self.drain()
-        t = self.clock()
-        self.worker.submit({**self.tick.obs, "prompt": prompt}, t, self.arm.state(), -1)
-        while (r := self.worker.poll()) is None:
+        t, g = self.clock(), self._next_gen()
+        self.worker.submit({**self.tick.obs, "prompt": prompt}, t, self.arm.state(), g)
+        while (r := self.worker.poll()) is None or r.gen != g:
             time.sleep(0.05)
         if r.error:
             raise RuntimeError(f"policy server: {r.error}")
@@ -544,9 +556,8 @@ class Runner:
         q_start = self.arm.state().copy()
         t_start = self.clock()
         ex = ChunkExecutor(q_start, dt_pol, "naive" if sync else a.mode, vmax=self.vmax)
-        self.drain()
-        self.gen += 1
-        gen, frozen, auto_freezes, hand_freezes, next_req = self.gen, False, [], 0, 0.0
+        self.settle()
+        gen, frozen, auto_freezes, hand_freezes, next_req = self._next_gen(), False, [], 0, 0.0
         log = {k: [] for k in ("t", "state", "cmd", "sent", "frozen")}
         queries = {k: [] for k in ("t_obs", "t_arrive", "actions", "image", "wrist_image")}
         next_frame, end, overruns, frames0 = 0.0, "time limit", 0, self.sink.written
@@ -557,7 +568,7 @@ class Runner:
 
         def freeze(why: str | None) -> None:
             nonlocal frozen, gen
-            frozen, gen = True, gen + 1
+            frozen, gen = True, self._next_gen()
             self.hold()
             if why:
                 auto_freezes.append(why)
@@ -594,7 +605,9 @@ class Runner:
                     end = "wall-time cap"
                     break
                 r = self.worker.poll()
-                if r is not None and r.error:
+                if r is not None and r.gen != gen:
+                    pass  # from before a freeze: dropped
+                elif r is not None and r.error:
                     freeze(f"policy error {scrub(r.error, self.urls)}")
                 elif r is not None and r.gen == gen and not frozen:
                     acts = r.actions[: a.execute] if sync else r.actions
@@ -643,7 +656,6 @@ class Runner:
                 time.sleep(max(0.0, spare))
         finally:
             self.sink.close_video()
-            self.gen = gen
         self.hold()
         lat = np.array(self.worker.latencies[lat0:]) if len(self.worker.latencies) > lat0 else np.array([np.nan])
         dur = self.clock() - t_start
@@ -868,13 +880,11 @@ def main() -> None:
                     print(f"   {', '.join(down)} camera still reconnecting (check its cable); Enter again once the "
                           "message says it is back", flush=True)
                     continue
-                if (out / f"{name}.mp4").exists():  # an unscored earlier attempt (resume): keep its files
-                    keep = f"{name}_unscored{int(time.time())}"
-                    for ext in (".mp4", ".npz", "_start.png", "_end.png"):
-                        if (out / f"{name}{ext}").exists():
-                            (out / f"{name}{ext}").rename(out / f"{keep}{ext}")
-                    print(f"   (an earlier unscored attempt's files are kept as {keep}.*)", flush=True)
-                runner.use(clients[T["model"]])
+                try:
+                    runner.use(clients[T["model"]])
+                except RuntimeError as e:  # the previous model's last query never came back
+                    print(f"   {str(e)[:200]}. Enter = try again, s = skip, q = quit", flush=True)
+                    continue
                 if multi:  # the connection may have sat idle through the other models' turns: wake it with the arm still
                     try:
                         runner.warm_up(prompt)
