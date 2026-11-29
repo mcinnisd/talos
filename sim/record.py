@@ -145,12 +145,13 @@ def record_episode_v2(world: PickWorld, renderer, rng, noise: float, offset: flo
 
 def record_v2(out: Path, episodes: int, seed: int, noise: float, worker: int = 0,
               offset: float = 0.0, world_version: str = "v2", task: str = "lift", pace: float = 0.0,
-              retry: float = 0.0, recovery: float = 0.0) -> tuple[int, int]:
+              retry: float = 0.0, recovery: float = 0.0, start_noise: str = "rest") -> tuple[int, int]:
     """Record `episodes` successful v2 episodes into `out`. Returns (kept, tried).
 
     Each try gets its own RNG stream (seed, worker, try), so any episode can be regenerated.
     """
     world = PickWorld(world_version, task)
+    world.start_noise = start_noise
     renderer = make_renderer(world)
     kept = tried = 0
     while kept < episodes:
@@ -187,13 +188,16 @@ def main() -> None:
     parser.add_argument("--world", choices=("v2", "v3"), default="v2",
                         help="with --v2: PickWorld cameras; v3 = the calibrated real cameras")
     parser.add_argument("--task", choices=("lift", "place"), default="lift", help="with --v2: place = into the bowl")
+    parser.add_argument("--start-noise", choices=("rest", "wide"), default="rest",
+                        help="v3 place: rest = V5_REST +-3 deg (v5); wide = sim/pickworld.py WIDE_START_DEG "
+                             "(wrist_roll -120..+30 deg and larger offsets on the other joints)")
     args = parser.parse_args()
 
     args.out.mkdir(parents=True, exist_ok=True)
     if args.v2:
         counts = [args.episodes // args.workers + (w < args.episodes % args.workers) for w in range(args.workers)]
-        jobs = [(args.out, n, args.seed, args.noise, w, args.offset, args.world, args.task, args.pace, args.retry, args.recovery)
-                for w, n in enumerate(counts)]
+        jobs = [(args.out, n, args.seed, args.noise, w, args.offset, args.world, args.task, args.pace, args.retry, args.recovery,
+                 args.start_noise) for w, n in enumerate(counts)]
         if args.workers > 1:
             import multiprocessing
 
@@ -205,7 +209,7 @@ def main() -> None:
         meta = {"fps": FPS, "image_size": IMAGE_SIZE, "episodes": kept, "tried": tried, "seed": args.seed,
                 "world": f"sim/pickworld.py ({args.world})", "task": args.task,
                 "render_scale": V3_RENDER_SCALE if args.world == "v3" else 1, "expert": "sim/expert2.py", "noise_max": args.noise,
-                "offset_max": args.offset, "pace": args.pace, "retry_fraction": args.retry, "recovery_fraction": args.recovery, "git_sha": _git_sha(),
+                "offset_max": args.offset, "pace": args.pace, "retry_fraction": args.retry, "recovery_fraction": args.recovery, "start_noise": args.start_noise, "git_sha": _git_sha(),
                 "rng": "v3: episode stream [RECORD_STREAM, seed, worker, try] (stored per episode as rng_ids)", "fixed_jaw_clearance": expert2.FIXED_JAW_CLEARANCE,
                 "state": "joint angles (rad): shoulder_pan, shoulder_lift, elbow_flex, wrist_flex, wrist_roll, gripper",
                 "actions": "clean expert joint-position targets (rad, absolute), same order; executed = actions + "

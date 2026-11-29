@@ -258,3 +258,22 @@ def test_place_expert_recovery_starts_off_target_and_places(place_world):
             assert w.success(ep)
             return
     raise AssertionError("no recovery start in 10 layouts")
+
+
+def test_wide_start_noise_draws_rolled_wrist_starts(place_world):
+    """start_noise="wide" (sim/record.py --start-noise wide) covers the 2026-11-17 rolled-wrist starts; the default
+    stays at V5_REST +- V5_REST_NOISE, so v5 recordings and the frozen eval set are unchanged."""
+    from sim.pickworld import V5_REST, V5_REST_NOISE, WIDE_START_DEG
+
+    rng = np.random.default_rng(0)
+    rest = np.array([place_world._start_pose(rng, 0.15) for _ in range(200)])
+    assert np.all(np.abs(rest[:, :5] - V5_REST[:5]) <= V5_REST_NOISE + 1e-9)
+    place_world.start_noise = "wide"
+    try:
+        wide = np.degrees([place_world._start_pose(rng, 0.15) for _ in range(500)])
+    finally:
+        place_world.start_noise = "rest"
+    lo, hi = WIDE_START_DEG["roll_abs"]
+    assert lo <= wide[:, 4].min() < -100 and 0 < wide[:, 4].max() <= hi
+    assert np.all(wide[:, 5] == np.degrees(V5_REST[5]))  # jaws as at rest
+    assert np.abs(wide[:, 0] - np.degrees(V5_REST[0])).max() > 10  # pan well beyond the rest noise
