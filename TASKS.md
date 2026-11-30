@@ -281,3 +281,10 @@ Gotchas learned:
 - [x] Real→sim step 1 (docs/results/real_to_sim_step1.md): in sim, SIM places 8/10 test layouts from rest vs 1/10 from the Nov 17 start poses — the rolled wrist broke it; scene camera unmoved; objects ~9 cm forward of cards on both dates; image swaps move every model ~2x its noise; early-targeting can't be read before ~3 s (expert too)
 - [ ] Finish SIMREAL sim rollouts rest vs real start (~$0.30, cut off 11-24)
 - [ ] Sim data: start-pose variety well beyond ±3 deg (wrist roll especially) for the next sim/hybrid training run
+
+## Modal push before Dec 1 (2026-11-29; docs/results/modal_dec_push_2026-11.md)
+- [x] Step 0: November spend checked ($7.75 → $21.89 at the end, cap $30)
+- [x] Step 1: sim learning curves 2000/4000/6000 (REAL 6000 skipped by rule); evals moved onto Modal (sim_eval)
+- [x] Step 2: SIMREAL rest vs 11-17 starts (6/10 vs 0/10)
+- [x] Step 3: wide start-pose recording, v5_wide fine-tune, evals (74/100 rest; 9/10 vs 3/10 rollouts)
+- [ ] Open: frozen-set eval from wide starts (eval_policy has no start-pose option)
