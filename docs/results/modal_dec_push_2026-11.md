@@ -5,11 +5,11 @@ No arm. Paid for with the rest of November's Modal credit (cap: $30 for the mont
 
 ## Headline
 
-- **Start-pose fine-tune helps a little, costs nothing measurable from rest.** v5_wide (v5_sim step 8000 + 2000
-  steps on 300 wide-start + 300 rest-start sim episodes) places **3/10 from the 2026-11-17 rolled-wrist starts vs
-  SIM's 1/10**, 9/10 from rest (SIM 8/10), and **74/100 on the frozen set from rest** (SIM 77/100; 66 layouts placed
-  by both, 11 by SIM only, 8 by v5_wide only, sign test p = 0.65). Ten layouts per start are too few to call the
-  1 → 3 gain real (paired sign test p = 0.5); the rolled start is still far from solved.
+- **Start-pose fine-tune helps significantly from disturbed starts, at no measurable cost from rest.** v5_wide
+  (v5_sim step 8000 + 2000 steps on 300 wide-start + 300 rest-start sim episodes), on the frozen 100 layouts, paired
+  with SIM step 8000 on identical layouts and starts (section 4): from the **2026-11-17 real start poses 27 vs 14
+  placed** (exact McNemar p = 0.024), from **random wide starts 53 vs 35** (p = 0.003), from **rest 74 vs 77**
+  (p = 0.65). The rolled start is still far from solved: 27 % vs 74–77 % from rest.
 - **Sim learning curves** (frozen 100 layouts, from rest): SIM 7 → 44 → 49 → 77 placed at steps 2000 → 8000,
   SIM+REAL 7 → 11 → 17 → 34, REAL 0 throughout. Neither sim-trained model had plateaued at 8000.
 - **SIMREAL is broken by the rolled-wrist start as SIM was**: 6/10 from rest vs 0/10 from the 2026-11-17 start
@@ -111,9 +111,34 @@ v5_wide's failures moved from misses (SIM: 8 of 9) towards grasps that fail (4 f
 gets to the block more often. Rest-start skill held within the eval's noise.
 
 What next, if this is pursued: more wide data or a higher wide share (the mix was 1:1, 2000 steps), training on
-wide starts from scratch alongside v5 rather than as a short fine-tune, and an eval of the frozen 100 layouts from
-wide starts (eval_policy has no start-pose option yet). On the arm the runner already starts from rest, which
+wide starts from scratch alongside v5 rather than as a short fine-tune, and fixing the failed grasps that now follow
+the rolled-start approaches (section 4). On the arm the runner already starts from rest, which
 sidesteps the problem; this matters for robustness, not for the next real test.
+
+## 4. Significance test: v5_wide vs SIM from disturbed starts (2026-12-01, December credit)
+
+Frozen 100 layouts with the arm's start overridden after the layout is set (`sim/eval_policy.py --start-pose`,
+objects untouched, jaws at rest), identical for both models; one pass each, on Modal (`sim_eval`).
+
+- **Real starts**: `--start-pose docs/test_set/real_starts_20261117.json`, the first scored start pose of each of the
+  10 layouts of the 2026-11-17 run; layout i gets real start (i mod 10) + 1 (wrist_roll −83…−110 deg).
+- **Wide starts**: `--start-pose wide:7`, a draw from WIDE_START_DEG (the v5_wide training distribution) seeded by
+  [7, layout id]. Note this is the distribution v5_wide was trained on, so it flatters v5_wide; the real starts are
+  the fairer test.
+
+| start | SIM 8000 placed / grasped | v5_wide placed / grasped | placed by only SIM / only v5_wide | exact McNemar p (placed) | p (grasped) |
+|---|---|---|---|---|---|
+| rest (sections 1, 3) | 77 / 82 | 74 / 74 | 11 / 8 | 0.65 | – |
+| 2026-11-17 real starts | 14 / 19 | **27 / 30** | 8 / 21 | **0.024** | 0.080 |
+| wide (seed 7) | 35 / 37 | **53 / 54** | 8 / 26 | **0.003** | 0.005 |
+
+Failures from the real starts: SIM miss 59, failed_grasp 14, wrong_object 8, missed_bowl 5; v5_wide miss 37,
+failed_grasp 25, wrong_object 8, missed_bowl 3. As in the 10-layout rollouts, v5_wide reaches the block much more
+often from a rolled wrist (misses 59 → 37) but many of those approaches end in a failed grasp. Files:
+`docs/results/v5_{sim_8000,wide_1999}_{realstart,widestart}_sim.json`. Exact McNemar = two-sided binomial test on
+the discordant layouts. Cost: $2.30 (four L4 evals) on December credit; an earlier attempt on 2026-11-30 was
+cancelled twice mid-run (client disconnect, then an unexplained cancel) and cost ~$2 of November credit + $0.26 of
+December's, with no results.
 
 ## Spend (November Modal compute)
 
@@ -126,7 +151,9 @@ sidesteps the problem; this matters for robustness, not for the next real test.
 | Step 3b, recording on 30 CPUs + conversion | $0.99 |
 | Step 3c, fine-tune (L40S, 2000 steps) | $6.78 |
 | Step 3d, frozen-set eval + rollouts | $0.62 |
-| **November total** | **$21.89** of the $30 cap (all credits; billed $0) |
+| 2026-11-30 significance-test attempt (cancelled, no results) | ~$1.74 |
+| **November total** | **$23.63** of the $30 cap (all credits; billed $0) |
+| December: section 4 ($2.30) + cancelled attempt ($0.26) | $2.56 |
 
 From `modal billing report`, attributed by app id. Storage is covered by the free allowance. Every app was stopped
 at the end (`modal app list`: none running).

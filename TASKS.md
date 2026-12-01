@@ -287,4 +287,4 @@ Gotchas learned:
 - [x] Step 1: sim learning curves 2000/4000/6000 (REAL 6000 skipped by rule); evals moved onto Modal (sim_eval)
 - [x] Step 2: SIMREAL rest vs 11-17 starts (6/10 vs 0/10)
 - [x] Step 3: wide start-pose recording, v5_wide fine-tune, evals (74/100 rest; 9/10 vs 3/10 rollouts)
-- [ ] Open: frozen-set eval from wide starts (eval_policy has no start-pose option)
+- [x] Frozen-set evals from real and wide starts (eval_policy --start-pose): v5_wide 27 vs SIM 14 (p 0.024), 53 vs 35 (p 0.003)
