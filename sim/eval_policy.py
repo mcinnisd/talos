@@ -290,6 +290,36 @@ def summarize_v2(results: list[dict]) -> None:
     print("  wrong object by category: " + ", ".join(f"{k}: {sum(v)}/{len(v)}" for k, v in sorted(wrong.items())))
 
 
+def set_start_pose(world: PickWorld, spec: str, layout_id: int):
+    """Override the arm's start after the layout is set (objects stay put). spec: "rest" (no change), "wide:SEED"
+    (sim/pickworld.py WIDE_START_DEG, drawn from [SEED, layout_id], so identical for every model), or a JSON file
+    with {"starts": {"1": q, ..., "10": q}} (rad; layout i gets start (i mod N) + 1, e.g. the 2026-11-17 real starts
+    in docs/test_set/real_starts_20261117.json). The gripper stays at V5_REST's. Returns the start used, or None."""
+    from sim.pickworld import V5_REST
+
+    if spec == "rest":
+        return None
+    if spec.startswith("wide:"):
+        old = world.start_noise
+        world.start_noise = "wide"
+        try:
+            q = world._start_pose(np.random.default_rng([int(spec[5:]), layout_id]), 0.15)
+        finally:
+            world.start_noise = old
+    else:
+        starts = json.loads(Path(spec).read_text())["starts"]
+        keys = sorted(starts, key=int)
+        q = np.array(starts[keys[layout_id % len(keys)]], float)
+    q = q.copy()
+    q[5] = V5_REST[5]
+    m, d = world.model, world.data
+    d.qpos[:6] = q
+    d.qvel[:] = 0
+    d.ctrl[:6] = q
+    mujoco.mj_forward(m, d)
+    return q
+
+
 def main_v2(args) -> None:
     frozen = eval_set.load(args.layouts) if args.layouts else None
     if frozen:
@@ -308,6 +338,7 @@ def main_v2(args) -> None:
         for i in range(n):
             ep = eval_set.restore(world, layouts[i]) if frozen else eval_set.draw(world, args.seed, i)[0]
             lid = layouts[i]["id"] if frozen else i  # the layout's own id, also under --skip
+            start_q = set_start_pose(world, args.start_pose, lid)
             if is_expert:
                 client.begin(ep, lid)
             frames = None
@@ -320,6 +351,8 @@ def main_v2(args) -> None:
                                frames_dir=frames, ensemble=args.ensemble, trace=trace,
                                max_steps=limit)
             r.update(layout=lid, **{"pass": p})
+            if start_q is not None:
+                r["start_q_deg"] = np.round(np.degrees(start_q), 2).tolist()
             results.append(r)
             if trace is not None:
                 np.savez_compressed(args.telemetry / f"pass{p}_layout{r['layout']:03d}.npz", prompt=r["prompt"],
@@ -335,7 +368,8 @@ def main_v2(args) -> None:
             "server": str(client.metadata), "seed": frozen["seed"] if frozen else args.seed,
             "layouts": {"file": str(args.layouts), "name": frozen["name"], "sha256": frozen["sha256"]} if frozen else None,
             "sim_params": {"name": world.params["name"], "sha256": world.params["sha256"]} if world.params else None,
-            "execute": args.execute, "ensemble": args.ensemble, "passes": args.passes, "summary": summary,
+            "execute": args.execute, "ensemble": args.ensemble, "passes": args.passes, "start_pose": args.start_pose,
+            "summary": summary,
             "results": results}, indent=1))
         print(f"results -> {args.out}")
     client.close()
@@ -409,6 +443,8 @@ def main() -> None:
     parser.add_argument("--params", default=None, help="v2: sim physics file (sim/params/<name>.json or a path); "
                         "default = the constants in pickworld.py, which equal v5")
     parser.add_argument("--skip", type=int, default=0, help="v2 --layouts: start at this layout (to split or resume a set)")
+    parser.add_argument("--start-pose", default="rest", help="v2: rest | wide:SEED | starts JSON file (see "
+                        "set_start_pose)")
     parser.add_argument("--passes", type=int, default=1, help="v2: run the whole set this many times")
     parser.add_argument("--telemetry", type=Path, default=None, help="v2: folder for per-episode npz traces")
     parser.add_argument("--world", choices=("v2", "v3"), default="v2", help="v2: PickWorld cameras (v3 = real cameras)")

@@ -181,7 +181,7 @@ def serve(exp_name: str = "v1", step: int = -1, minutes: int = 20, dataset: str 
 
 @app.function(image=sim_image, gpu=["L4", "A10G"], volumes=VOLUMES, timeout=60 * 60 * 3, cpu=8, memory=16384)
 def sim_eval(exp_name: str, dataset: str, step: int, layouts: str = "docs/test_set/sim_eval_v5.json",
-             workers: int = 6, episodes: int = 100, gl: str = "egl", extra: str = "") -> list[dict]:
+             workers: int = 6, episodes: int = 100, gl: str = "egl", extra: str = "", tag: str = "") -> list[dict]:
     """sim/eval_policy.py --v2 --layouts on the frozen set, `workers` chunks in parallel against an in-container
     server of the checkpoint. Returns the chunk JSONs (merge locally); copies also go to the volume (sim_evals/)."""
     import json
@@ -203,7 +203,7 @@ def sim_eval(exp_name: str, dataset: str, step: int, layouts: str = "docs/test_s
     threading.Thread(target=server.serve_forever, daemon=True).start()
     time.sleep(5)
     env = {**os.environ, "MUJOCO_GL": gl, "PYOPENGL_PLATFORM": gl, "PYTHONPATH": SIM_SRC}
-    tag = f"{exp_name}_{step}"
+    tag = f"{exp_name}_{step}" + (f"_{tag}" if tag else "")
     out_dir = pathlib.Path(f"{DATA}/sim_evals/{tag}")
     out_dir.mkdir(parents=True, exist_ok=True)
     per = -(-episodes // workers)
@@ -232,13 +232,13 @@ def sim_eval(exp_name: str, dataset: str, step: int, layouts: str = "docs/test_s
 
 @app.local_entrypoint()
 def sim_eval_main(exp_name: str, dataset: str, step: int, out: str, workers: int = 6, episodes: int = 100,
-                  gl: str = "egl"):
+                  gl: str = "egl", extra: str = "", tag: str = ""):
     """modal run cloud/train_modal.py::sim_eval_main --exp-name v5_sim --dataset v5simsh --step 2000 \
         --out docs/results/v5_sim_2000_sim.json    (merged; chunk files stay in the volume's sim_evals/)"""
     import json
     import pathlib
 
-    parts = sim_eval.remote(exp_name, dataset, step, workers=workers, episodes=episodes, gl=gl)
+    parts = sim_eval.remote(exp_name, dataset, step, workers=workers, episodes=episodes, gl=gl, extra=extra, tag=tag)
     pathlib.Path(out).parent.mkdir(parents=True, exist_ok=True)
     pathlib.Path(out + ".parts.json").write_text(json.dumps(parts))
     print(f"{len(parts)} chunk(s) -> {out}.parts.json; placed {sum(r['success'] for p in parts for r in p['results'])}")
