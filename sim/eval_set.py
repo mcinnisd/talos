@@ -24,7 +24,7 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-from sim.pickworld import EVAL_STREAM, Episode, PickWorld
+from sim.pickworld import DENSITY, EVAL_STREAM, Episode, PickWorld
 
 FORMAT = 1
 _STATE = mujoco.mjtState.mjSTATE_INTEGRATION
@@ -37,6 +37,7 @@ def _r(a) -> list:
 def freeze(world: PickWorld, ep: Episode) -> dict:
     """Everything needed to put `world` back exactly where reset left it for `ep`. JSON-serialisable."""
     m, d = world.model, world.data
+    k = world.density / DENSITY  # exactly 1.0 (a no-op) at the default density
     state = np.zeros(mujoco.mj_stateSize(m, _STATE))
     mujoco.mj_getState(m, d, state, _STATE)
     out = {
@@ -44,7 +45,9 @@ def freeze(world: PickWorld, ep: Episode) -> dict:
         "target": ep.target.name, "objects": [o.name for o in ep.objects],
         "half": {o.name: _r(o.half) for o in world.objects.values()},  # parked ones too: they keep old sizes
         # a never-resized object still has its compiled mass, which _resize would not reproduce
-        "mass": {o.name: [float(m.body_mass[o.body]), *_r(m.body_inertia[o.body])] for o in world.objects.values()},
+        # stored at the default density, so restore() can apply whatever density the evaluating world uses
+        "mass": {o.name: [float(m.body_mass[o.body]) / k, *_r(m.body_inertia[o.body] / k)]
+                 for o in world.objects.values()},
         "state": state.tolist(),  # full precision: the physics must restart bit for bit
         "cam_pos": _r(m.cam_pos[world._cam]), "cam_quat": _r(m.cam_quat[world._cam]),
         "light_diffuse": _r(m.light_diffuse), "light_ambient": _r(m.light_ambient), "light_dir": _r(m.light_dir),
@@ -64,9 +67,12 @@ def restore(world: PickWorld, layout: dict) -> Episode:
     for obj in world.objects.values():
         m.geom_rgba[obj.geom, 3] = 0.0
     chosen = [world.objects[name] for name in layout["objects"]]
+    scale = world.density / DENSITY  # masses were frozen at the default density; a params file may change it
     for obj in world.objects.values():
         world._resize(obj, np.asarray(layout["half"][obj.name], float))
-        m.body_mass[obj.body], m.body_inertia[obj.body] = layout["mass"][obj.name][0], layout["mass"][obj.name][1:]
+        mass = layout["mass"][obj.name]
+        m.body_mass[obj.body] = mass[0] * scale if scale != 1.0 else mass[0]
+        m.body_inertia[obj.body] = np.asarray(mass[1:], float) * scale
     for obj in chosen:
         m.geom_rgba[obj.geom, 3] = 1.0
     m.cam_pos[world._cam] = layout["cam_pos"]

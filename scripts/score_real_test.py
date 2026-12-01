@@ -48,9 +48,10 @@ def load(runs: list[Path]) -> list[dict]:
             if r.get("redo") or not r.get("score") or r.get("layout") is None:
                 continue
             r["stage"] = STAGE.get(r["score"], -1)  # wrong block: below every stage
+            r["_folder"] = str(run)  # stands in for the run name on rows that lack one
             rows.append(r)
     # one row per (run, layout, model, attempt): a trial scored twice (e.g. later from the video) counts once, last wins
-    last = {(r.get("run"), r["layout"], r.get("label", ""), r.get("attempt", 0)): r for r in rows}
+    last = {(r.get("run") or r["_folder"], r["layout"], r.get("label", ""), r.get("attempt", 0)): r for r in rows}
     return list(last.values())
 
 
@@ -70,10 +71,10 @@ def summarise(rows: list[dict]) -> dict:
 
 
 def paired(rows: list[dict]) -> list[dict]:
-    """Every pair of models on the (layout, attempt) cells both ran."""
+    """Every pair of models on the (run, layout, attempt) cells both ran (trials of different runs never share a cell)."""
     cell = collections.defaultdict(dict)
     for r in rows:
-        cell[(r["layout"], r.get("attempt", 0))][r.get("label", "")] = r["stage"]
+        cell[(r.get("run") or r.get("_folder", ""), r["layout"], r.get("attempt", 0))][r.get("label", "")] = r["stage"]
     labels = sorted({r.get("label", "") for r in rows})
     out = []
     for i, a in enumerate(labels):
