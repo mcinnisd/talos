@@ -50,9 +50,17 @@ SIM_SHARDS = 16
 for _i in range(SIM_SHARDS):
     REPO_IDS[f"v5sim_s{_i}"] = f"talos/so101_place_v5_sim_s{_i}"
 REPO_IDS["v5simsh"] = "talos/so101_place_v5_simsh"  # norm stats of the whole sharded sim set
+# Start-pose robustness fine-tune (docs/results/modal_dec_push_2026-11.md): raw/v5_place_wide = 300 new episodes
+# from wide start poses (sim/record.py --start-noise wide) + 300 of the original v5 rest-start episodes, converted in
+# WIDE_SHARDS shards. Normalised with v5simsh's stats (asset id below), the stats of the v5_sim model it starts from.
+WIDE_SHARDS = 16
+for _i in range(WIDE_SHARDS):
+    REPO_IDS[f"v5wide_s{_i}"] = f"talos/so101_place_v5_wide_s{_i}"
+REPO_IDS["v5wide"] = REPO_IDS["v5simsh"]
 MIXES = {
     "v5simsh": [(f"v5sim_s{_i}", None) for _i in range(SIM_SHARDS)],
     "v5mix": [("v5real", 0.7), ("v5simsh", 0.3)],
+    "v5wide": [(f"v5wide_s{_i}", None) for _i in range(WIDE_SHARDS)],
 }
 
 

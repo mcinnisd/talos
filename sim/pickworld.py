@@ -84,6 +84,11 @@ HOME = np.array([0.0, -1.57, 1.57, 0.8, 0.0, 0.0])
 V5_REST = np.radians([3.2, -104.0, 85.9, 65.5, -3.4, 2.5])
 V5_LIFT_MIN = np.radians(-105.0)  # sim shoulder_lift limit widened from -100 deg to reach the real rest stop
 V5_REST_NOISE = 0.05  # rad per arm joint
+# "wide" start (PickWorld.start_noise = "wide", sim/record.py --start-noise wide): a disturbed start like the
+# 2026-11-17 real trials (wrist_roll -83..-110 deg, pan 0..-12, lift -91..-104, flex 55-66;
+# docs/results/real_to_sim_step1.md). Offsets from V5_REST in degrees, except wrist_roll, which is drawn absolute.
+WIDE_START_DEG = {"pan": (-15.0, 15.0), "lift": (-2.0, 15.0), "elbow": (-6.0, 6.0), "flex": (-12.0, 8.0),
+                  "roll_abs": (-120.0, 30.0)}
 # v5 layout limits from David's desk (real_lamp1): the front edge to the robot's right and the hutch to its left.
 V5_BLOCK_Y = (-0.025, 0.26)
 V5_BOWL_Y = (0.024, 0.216)
@@ -412,6 +417,7 @@ class PickWorld:
         self.version, self.task = version, task
         self.density = DENSITY
         self.params = None
+        self.start_noise = "rest"  # "wide": WIDE_START_DEG start poses (v3 place only)
         self.colors, self.shapes = (V3_COLORS, V3_SHAPES) if version == "v3" else (COLORS, SHAPES)
         self.nouns = V3_NOUNS if version == "v3" else NOUNS
         self.model = self._build(version, bowl=task == "place").compile()
@@ -685,6 +691,14 @@ class PickWorld:
 
     def _start_pose(self, rng, arm_noise: float) -> np.ndarray:
         """Place task: v3 starts from the real arm's folded rest pose (small noise), older worlds near HOME."""
+        if self.version == "v3" and self.start_noise == "wide":
+            W = WIDE_START_DEG
+            q = V5_REST.copy()
+            q[:4] += np.radians([rng.uniform(*W[k]) for k in ("pan", "lift", "elbow", "flex")])
+            q[4] = np.radians(rng.uniform(*W["roll_abs"]))
+            lo, hi = self.model.jnt_range[:5, 0], self.model.jnt_range[:5, 1]
+            q[:5] = np.clip(q[:5], lo + 0.01, hi - 0.01)
+            return q
         if self.version == "v3":
             q = V5_REST.copy()
             q[:5] += rng.uniform(-V5_REST_NOISE, V5_REST_NOISE, 5)
