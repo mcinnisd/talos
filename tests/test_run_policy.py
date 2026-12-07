@@ -162,6 +162,10 @@ def test_save_trial(tmp_path):
     R.save_trial(tmp_path, "layout_01", res)
     z = np.load(tmp_path / "layout_01.npz")
     assert z["query_image"].shape[1:] == (224, 224, 3) and len(z["log_t"]) == len(z["log_state"])
+    assert len(z["log_t_wall"]) == len(z["log_read_ms"]) == len(z["log_write_ms"]) == len(z["log_t"])
+    assert np.isfinite(z["log_read_ms"]).all() and np.isfinite(z["log_write_ms"]).any()
+    row = json.loads((tmp_path / "results.jsonl").read_text())
+    assert 20 < row["tick_ms_median"] < 50 and row["read_ms_median"] >= 0 and row["write_ms_p99"] is not None
     assert (tmp_path / "results.jsonl").read_text().count("\n") == 1
 
 

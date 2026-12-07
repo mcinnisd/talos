@@ -104,16 +104,23 @@ class TickRobot:
 
     def __init__(self, robot):
         self.robot, self.obs = robot, {}
+        self.read_s = self.write_s = float("nan")  # last get_observation (servo bus read + latest camera frames)
+        self.writes = 0  # and last send_action (servo bus write); for the per-tick timing log
 
     def refresh(self) -> dict:
+        t = time.perf_counter()
         self.obs = self.robot.get_observation()
+        self.read_s = time.perf_counter() - t
         return self.obs
 
     def get_observation(self) -> dict:
         return self.obs
 
     def send_action(self, action: dict) -> dict:
-        return self.robot.send_action(action)
+        t = time.perf_counter()
+        out = self.robot.send_action(action)
+        self.write_s, self.writes = time.perf_counter() - t, self.writes + 1
+        return out
 
 
 class GuardedCamera:
@@ -556,7 +563,8 @@ class Runner:
         ex = ChunkExecutor(q_start, dt_pol, "naive" if sync else a.mode, vmax=self.vmax)
         self.settle()
         gen, frozen, auto_freezes, hand_freezes, next_req = self._next_gen(), False, [], 0, 0.0
-        log = {k: [] for k in ("t", "state", "cmd", "sent", "frozen")}
+        # per tick: wall time when the tick began, ms spent reading (bus + cams) and writing (bus) the follower
+        log = {k: [] for k in ("t", "state", "cmd", "sent", "frozen", "t_wall", "read_ms", "write_ms")}
         queries = {k: [] for k in ("t_obs", "t_arrive", "actions", "image", "wrist_image")}
         next_frame, end, overruns, frames0 = 0.0, "time limit", 0, self.sink.written
         steps_done, chunk_end, max_steps = 0, 0.0, int(round(a.time_limit * POLICY_HZ))
@@ -581,7 +589,9 @@ class Runner:
                 if k in ("\n", "\r"):
                     end = "stopped by hand"
                     break
+                t_wall = self.clock() - t_start
                 self.tick.refresh()
+                read_ms = 1000 * self.tick.read_s
                 t = self.clock() - t_start
                 if self.cams_down():  # the policy would be looking at a frozen picture: stop, arm holds
                     end = "camera dropped"
@@ -629,7 +639,7 @@ class Runner:
                 if not frozen and not self.worker.busy and t >= next_req and not (sync and steps_done >= max_steps):
                     self.worker.submit({**self.tick.obs, "prompt": prompt}, self.clock(), ex.cmd, gen)
                     next_req = np.inf if sync else t + a.execute * dt_pol
-                sent = None
+                sent, writes0 = None, self.tick.writes
                 if not frozen:
                     cmd = ex.step(t, dt_ctrl)
                     if np.abs(cmd[:5] - prev_cmd[:5]).max() > JUMP_RAD:
@@ -642,6 +652,9 @@ class Runner:
                 log["cmd"].append(ex.cmd.copy())
                 log["sent"].append(sent if sent is not None else np.full(6, np.nan))
                 log["frozen"].append(frozen)
+                log["t_wall"].append(t_wall)
+                log["read_ms"].append(read_ms)
+                log["write_ms"].append(1000 * self.tick.write_s if self.tick.writes > writes0 else np.nan)
                 if t >= next_frame:  # 10 Hz: video + live view
                     next_frame += dt_pol
                     self.sink.put(self.tick.obs, None, f"{'FROZEN' if frozen else 'RUN'} {t:4.1f} s   {prompt}",
@@ -663,6 +676,7 @@ class Runner:
                 "latency_ms_p90": round(1000 * float(np.percentile(lat, 90)), 1),
                 "auto_freezes": auto_freezes, "hand_freezes": hand_freezes,
                 "loop_hz": round(len(log["t"]) / max(dur, 1e-6), 1), "tick_overruns": int(overruns),
+                **tick_timing(log),
                 "video_fps": round((self.sink.written - frames0) / max(dur, 1e-6), 1),
                 "q_start": q_start.tolist(), "_log": log, "_queries": queries}
 
@@ -729,6 +743,19 @@ def parse_layouts(spec: str) -> list[int]:
         lo, _, hi = part.partition("-")
         out += list(range(int(lo), int(hi or lo) + 1))
     return out
+
+
+def tick_timing(log: dict) -> dict:
+    """Control-loop timing summary for results.jsonl: tick period jitter and servo bus read / write times (ms)."""
+    def q(x, p):
+        x = np.asarray(x, float)
+        x = x[np.isfinite(x)]
+        return round(float(np.percentile(x, p)), 2) if x.size else None
+    period = 1000 * np.diff(np.asarray(log["t_wall"], float))
+    return {"tick_ms_median": q(period, 50), "tick_ms_p99": q(period, 99),
+            "tick_ms_std": round(float(np.std(period)), 2) if period.size else None,
+            "read_ms_median": q(log["read_ms"], 50), "read_ms_p99": q(log["read_ms"], 99),
+            "write_ms_median": q(log["write_ms"], 50), "write_ms_p99": q(log["write_ms"], 99)}
 
 
 def save_trial(out: Path, name: str, result: dict) -> None:
