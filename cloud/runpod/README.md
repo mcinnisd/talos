@@ -3,11 +3,11 @@
 Three pods, one model each (SIM, SIM+REAL, REAL), all from the π₀.₅ base with the same settings (experiment plan,
 decisions 2026-10-13). Each pod: 1× L40S 48 GB, RunPod PyTorch template, 150 GB volume at `/workspace`.
 
-## David, before launch
+## Before launch
 1. A RunPod account with about $35 of credit (three runs at ~$9 each, plus setup and storage).
-2. Settings → SSH Public Keys: add this Mac's key (`~/.ssh/id_ed25519.pub`).
-3. Settings → API Keys: create a key and put it in this Mac's environment as `RUNPOD_API_KEY`. That lets Claude
-   create the pods, watch them and **stop them the moment training ends** (`runpodctl`, installed with Homebrew).
+2. Settings → SSH Public Keys: add the SSH public key you will use to log in.
+3. Settings → API Keys: create a key and export it as `RUNPOD_API_KEY`. `cloud/runpod/finish.sh` uses it to
+   stop the pod when training ends. Do not commit the key.
 
 ## Data, prepared on the Mac
 - SIM: `sim_runs/v5_place` (950) + `sim_runs/v5_place_val` (50), from `sim/record.py` (seed 5, 2026-10-19).

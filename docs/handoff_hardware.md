@@ -3,8 +3,8 @@
 ## State
 - `main` at `0a5311c`: PRs #1–8 merged, none open. 47 tests pass.
 - `.venv` has `lerobot` 0.6.1 + Feetech SDK. CLI tools work: `lerobot-find-port`, `lerobot-setup-motors`, `lerobot-calibrate`, `lerobot-teleoperate`, `lerobot-find-cameras`.
-- Sim pipeline (scripted expert → π₀.₅ LoRA on Modal → closed-loop eval): 70/100 on the v2 eval set. The v2g grasp-fix dataset is converted but not trained. The Oct 1 credit reset has passed, so the ~$6 warm-start run (command in TASKS.md) is unblocked, subject to the $30/month cap.
-- `sim/chunk_executor.py` (async executor) works on the v1 world only; porting it to the v2 world is an open item in TASKS.md.
+- Sim pipeline (scripted expert → π₀.₅ LoRA on Modal → closed-loop eval): 70/100 on the v2 eval set. The v2g grasp-fix dataset is converted but not trained. The ~$6 warm-start from v2/3999 was still outstanding as of this note, subject to the $30/month cap.
+- `sim/chunk_executor.py` (async executor) works on the v1 world only; it was not yet ported to the v2 world.
 
 ## Uncommitted work
 - `robot/real_arm.py`: adapter between sim units (radians, MuJoCo joint order) and LeRobot (`use_degrees=True`: degrees for the five arm joints, 0–100 for the gripper, keys `<joint>.pos`). Rate limit per call, joint-limit clamping, `MockFollower` for dry runs.
@@ -21,7 +21,7 @@
 3. Report errors and port names.
 4. Add the wrist camera and the fixed scene camera, then `lerobot-find-cameras`.
 
-## Claude's side, once the arm is up
+## Once the arm is up
 - Fix the gripper mapping from real readings.
 - Runner: camera images + state → policy → `ChunkExecutor` at 100 Hz → `RealArm.command`.
 - Run the sim policy on the real arm with no real data first, then fix whatever breaks.
@@ -29,6 +29,5 @@
 - Fill in `weeks/10_hardware_bringup/README.md` (due Sun Nov 29 PT) as steps complete.
 
 ## Constraints
-- `AGENTS.md` rules apply; keep `TASKS.md` as the checklist.
-- Settled: SO-ARM 101; weeks due Sunday PT; Tanzania Dec 22 – Jan 8; arm build window.
-- Build first, papers second. Stay under $30/month on Modal unless approved. Nothing outside the repo without asking.
+- Settled: SO-ARM 101; weeks due Sunday PT.
+- Build first, papers second. Stay under $30/month on Modal unless approved.

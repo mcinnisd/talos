@@ -3,10 +3,7 @@
 The arm is up two months early: follower `talos` + leader `minos` calibrated on the Pi,
 wrist + scene cameras streaming, teleop at 30 Hz. No real episodes yet. Sim side: v2
 (70/100) and the v2g grasp-fix fine-tune (83/100, failed grasps 20 → 10; 2026-10-10).
-Mirrored in Notion: π Controls Practicum (Talos) → Roadmap after hardware bring-up
-(https://app.notion.com/p/3f55fa76266c8131a664c2e15cb08360).
-
-Hard constraint: travel Oct 23 – Nov 8 (study only). Anything that needs the arm should
+Hard constraint: 23 Oct – 8 Nov is study only (no arm). Anything that needs the arm should
 land before Oct 22, so the travel weeks can be spent on training runs and reading.
 
 Concepts in **bold** have an entry in [learning_thread.md](learning_thread.md).

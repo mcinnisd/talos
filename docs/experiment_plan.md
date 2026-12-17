@@ -151,7 +151,7 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   matching real 480 px frames shrunk to 224; (3) the real recorder now issues spatial prompts ("the one on your
   left") with the same 35/35/30 colour / colour+shape / spatial mix as the sim, so REAL sees every prompt type the
   test set uses. A pre-review sim recording (1000 eps) was set aside unused (sim_runs/v3_place_prereview).
-- 2026-10-13 (before any v5 model trains; v5 design doc: https://claude.ai/code/artifact/d72d86df-b530-4207-b6f2-b5efdcb5bcab).
+- 2026-10-13 (before any v5 model trains).
   The 2026-10-12 SIM run on the pre-fix recording is a **practice run**, not the SIM model (28/91 sim on the
   old world at step 3999). Decisions frozen by David:
   1. Prompts: colour 40 % / colour + shape 30 % / position 30 %; position only when the target beats the
@@ -182,7 +182,7 @@ takeover in the runner); teleop perturbations ("real DART"); Gaussian-splat back
   at step 8000** (David, for budget; REAL's validation loss bottomed near step 1500 and drifts up slightly after,
   so more steps mostly help the sim-data models). Checkpoints at 2k/4k/6k/8k. Reported at step 8000. SIM and
   SIM+REAL restarted at 14:38 UTC after an out-of-RAM crash at their step-1000 checkpoint.
-- 2026-11-16 (David approved, before any scored real-arm run; review: https://claude.ai/artifact/6wsHfxkHc9fthDfht26Usa).
+- 2026-11-16 (approved before any scored real-arm run).
   **Real test protocol changed**; the 20 frozen layouts are unchanged. (1) Interleaved: each layout is set up once and
   every model runs on it before the next layout, blocks put back on the same outlines between models, in a random
   order per layout (`robot/run_policy.py` with several URLs; the seed is saved in run.json). Before: one full run per

@@ -50,8 +50,8 @@ MODES = ("naive", "aligned", "blend", "ensemble")
 class LatencyModel:
     """Round-trip delay in seconds: lognormal through (median, p90), or fixed if p90 is None.
 
-    Default numbers are the measured Mac -> Modal L4 round trip (TASKS.md,
-    2026-09-27): median 439 ms, p90 554 ms.
+    Default numbers are the measured Mac -> Modal L4 round trip
+    (2026-09-27): median 439 ms, p90 554 ms.
     """
 
     median_ms: float = 439.0

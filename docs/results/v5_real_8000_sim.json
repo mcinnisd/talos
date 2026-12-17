@@ -1,5 +1,5 @@
 {
- "server": "{'checkpoint': '/__modal/volumes/vo-Gtjq2z0EGZDSmbFLGXZAWV/checkpoints/pi05_so101_sim_lora/v5_real/8000'}",
+ "server": "{'checkpoint': 'checkpoints/pi05_so101_sim_lora/v5_real/8000'}",
  "seed": 1000,
  "execute": 5,
  "ensemble": null,

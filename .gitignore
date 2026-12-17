@@ -230,3 +230,21 @@ MUJOCO_LOG.TXT
 sim_runs/
 calib_runs/
 data_real/
+
+# Checkpoints, weights, and local training dumps. Too large for a public repo.
+checkpoints/
+wandb/
+.cache/
+*.ckpt
+*.pt
+*.pth
+*.safetensors
+*.onnx
+*.mp4
+*.avi
+*.webm
+
+# Credential files. .env is already ignored above.
+.modal.toml
+.env.*
+!.env.example

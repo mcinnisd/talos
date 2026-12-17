@@ -3,7 +3,7 @@
 > **Revised 2026-10-10 (current plan):** all three models start from the π₀.₅ base — SIM (v3 sim only),
 > SIM+REAL (fixed ~70/30 real/sim per batch), REAL (teleop only) — 4000 steps each (ckpts every 1000), evaluated in sim and on
 > the real arm. Warm-starting from v2g was dropped because its weights learned the old cameras and objects.
-> The arms table below is the original idea, kept for reference. Details: TASKS.md.
+> The arms table below is the original idea, kept for reference. The comparison that was actually run is docs/experiment_plan.md.
 
 Planned 2026-10-09, before any real data exists. Question: with ~50 real teleop
 episodes and 1,000+ sim episodes, what is the best way to use both for π₀.₅ on
@@ -51,7 +51,7 @@ the ratio) rather than changing the loader. If WM wins, sweep 50 / 70 / 90 % rea
 
 ## Prerequisites
 
-1. v2g sim fine-tune (launched 2026-10-09, app `ap-l9Pqfxds1ZX5PUAM8cMGWN`,
+1. v2g sim fine-tune (launched 2026-10-09,
    `--init-from v2/3999 --steps 2000`); eval vs v2 step 3999 (70/100).
 2. Joint convention check: replay a sim trajectory on the real arm through
    `robot/real_arm.py` and compare angles (signs, offsets, gripper map).

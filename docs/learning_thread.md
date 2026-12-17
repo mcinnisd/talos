@@ -4,8 +4,7 @@ A running notebook of concepts that come up while building Talos. Each entry: th
 why it matters on this arm, where it lives in the code, and a question to check yourself.
 Add a `Q:` line under any entry you want to go deeper on, and we'll expand it there.
 
-Started 2026-10-10. Newest entries at the bottom. Mirrored in Notion: π Controls Practicum (Talos) → Learning Thread
-(https://app.notion.com/p/3f55fa76266c8198b4fec753f74cd32e). Keep both in sync.
+Started 2026-10-10. Newest entries at the bottom.
 
 ---
 

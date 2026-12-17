@@ -59,7 +59,7 @@ Recovery starts (gripper relative to its final grasp): 1.7 / 3.8 / 3.9 / 6.3 cm 
 - Tilt from vertical: grasp 2-20 deg (mean ~8), release mostly 2-11, twice 37.
 - Gripper: opens only ~8-20 % (≈ 11-27 deg, mean ~18 deg) past the block width vs OPEN_MARGIN 25.8 deg;
   squeeze only 1-2.3 % (≈ 1.4-3 deg) vs SQUEEZE 8.6 deg; release opens to 21-44 %.
-  The sim-radian ↔ % map (GripperMap) is still unverified; see TASKS.md.
+  The sim-radian ↔ % map (GripperMap) was still unverified at this review; the map used later is in `robot/real_arm.py`.
 - Layout distribution: real bowls this session sat 26-38 cm out, outside the sim ring (19-27 cm), because
   of the card offset above; later sessions should land on the cards. The sim spawn region should get the desk
   limits (blocks left -2.5..26, bowl left 2.4..21.6 cm) so the real and sim distributions match.

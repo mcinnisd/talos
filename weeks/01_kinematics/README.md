@@ -10,8 +10,6 @@ Engineering evidence in this folder:
 - Proof a virtual MuJoCo `<camera>` sits on the gripper (`mujoco_camera_note.md` is the method). Keep the edited MJCF out of git.
 - A Python 3.11+ venv from `requirements.txt` (`mujoco`, Pinocchio, `numpy`, `scipy`).
 
-Theory answers, standup, and the grade stay in Notion: [Week 01 — Kinematics & Frames](https://app.notion.com/p/3e45fa76266c81259055f4f1884f8375).
-
 ## Models
 
 ```bash
