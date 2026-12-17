@@ -1,51 +1,85 @@
-# talos
+# Talos
 
-π Controls practicum (Talos): 15 weeks of autonomous manipulation and controls on an **SO-ARM 101** arm through LeRobot. Sep 22, 2026 – Jan 10, 2027. Travel Oct 23 – Nov 8 (study only). Tanzania Dec 22 – Jan 8 (laptop only).
+Talos is my 15-week controls practicum on a physical SO-ARM 101. The arm is a 6-DOF follower driven through LeRobot (`so101_follower`), with a leader arm for teleoperation. Simulation is MuJoCo. Pinocchio supplies the analytic model (forward kinematics, Jacobians, dynamics) that the weekly controls exercises check against. The measured work is a sim-to-real evaluation of π₀.₅, fine-tuned with LoRA, on one task: put a wooden block in a bowl. A wrist camera rides on the gripper, and a second camera is fixed over the desk. Both are calibrated into the sim. The practicum runs through 10 January 2027 and is still in progress.
 
-## Stack
+## Results
 
-SO-ARM 101 follower, 6-DOF, LeRobot `so101_follower` / `so101_leader`. Simulation models live in [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100) under [`Simulation/SO101`](https://github.com/TheRobotStudio/SO-ARM100/tree/main/Simulation/SO101). Use `so101_new_calib_camera` (joint zero is mid-range, Hex-Nut wrist camera mounted; this is the arm we build). End-effector frame: `gripper_frame_link`.
+I trained three policies from the same π₀.₅ base, with the same LoRA setup, and stopped each at step 8,000. The training data is the only difference.
 
-Clone that repo beside this one. Do not commit URDFs, meshes, or MJCF copies.
+| Model | Training data |
+| --- | --- |
+| SIM | 1,000 scripted MuJoCo demonstrations (950 for training, 50 held out for validation loss) |
+| REAL | 100 usable real teleop demonstrations |
+| SIM+REAL | both, mixed 70% real / 30% sim in each batch |
+
+Sim success is one pass over a frozen set of 100 layouts (`docs/test_set/sim_eval_v5.json`), starting from the rest pose the sim data used. Placed means the target block ended in the bowl.
+
+| Model | Placed / 100 | Grasped / 100 |
+| --- | --- | --- |
+| SIM | 77 | 82 |
+| SIM+REAL | 34 | 36 |
+| REAL | 0 | 0 |
+
+Grasped means the target rose at least 2 cm (placed, plus a lift that missed the bowl). REAL's 100 episodes are all misses. The same frozen set at the earlier checkpoints, still from rest: SIM placed 7, 44, 49, then 77, and SIM+REAL placed 7, 11, 17, then 34, at steps 2,000, 4,000, 6,000, and 8,000. REAL stayed at 0. Per-episode files are `docs/results/v5_{sim,simreal,real}_<step>_sim.json`. A later rerun of SIM at step 8,000, in the same container as the policy, also scored 77/100, and 84 of 100 layouts matched the first run. The policy draws a new action chunk on every call, so a layout can flip between identical runs.
+
+On the real arm, 17 November 2026, I scored the first 10 of 20 planned layouts. SIM+REAL placed 3/10. SIM, REAL at step 8,000, and REAL at step 2,000 placed 0/10. The Wilson 95% interval on 3/10 is about 11–60%, so this number is preliminary. The session also left the pre-registered protocol: every trial started with the wrist rolled about 90° from the training rest pose, the blocks sat about 9 cm off the layout cards, and all ten layouts ran under the lamp. Write-up: `docs/results/real_test_2026-11-17.md`.
+
+### Start pose, then a targeted sim-data fix
+
+The rolled wrist accounts for SIM's miss on the arm that day. In sim, on the same 10 layouts and the nominal camera, SIM at step 8,000 placed 8/10 from the rest pose and 1/10 from the recorded real start poses. SIM+REAL split the same way (6/10 from rest, 0/10 from those starts). Read the real-arm 3/10 as a robustness data point. A clean sim-to-real score still needs the rerun from rest, with the blocks on the marks. Write-up: `docs/results/real_to_sim_step1.md` and section 2 of `docs/results/modal_dec_push_2026-11.md`.
+
+v5_wide is a 2,000-step fine-tune of SIM on extra sim demonstrations whose starts cover that rolled wrist (300 wide-start episodes mixed 1:1 with 300 rest-start episodes). On the frozen 100 layouts, paired against SIM step 8,000:
+
+| Start | SIM placed | v5_wide placed | exact McNemar p |
+| --- | --- | --- | --- |
+| Rest | 77 | 74 | 0.65 |
+| 17 November real starts | 14 | 27 | 0.024 |
+| Random wide starts, seed 7 | 35 | 53 | 0.003 |
+
+The 17 November starts are the fair comparison. The wide-start row is drawn from the distribution v5_wide trained on, so it is the easier of the two disturbed-start tests. Rest-start placement did not move by a measurable amount (p = 0.65). From the real starts, misses fell from 59 to 37 and failed grasps rose from 14 to 25: the arm reaches the block more often, and the grasp is the next error. v5_wide has not been scored on the real arm. Each cell is one pass of a stochastic policy. Write-up and files: `docs/results/modal_dec_push_2026-11.md`.
+
+## Layout
+
+- `sim/` — MuJoCo scene, scripted expert, recorder, closed-loop eval, async action-chunk executor
+- `robot/` — real-arm adapter, teleop recorder, policy runner
+- `cloud/` — Modal and RunPod training, and sim eval in the same container as the policy
+- `scripts/` — camera calibration, real-test scoring, start-pose rollouts
+- `docs/results/` — the numbers above, plus the learning-curve files
+- `docs/test_set/` — frozen sim layouts and the real test sheet, both fixed before the v5 training runs
+- `docs/experiment_plan.md` — the pre-registered comparison
+- `weeks/` — the 15-week outline. Week 01 has a forward-kinematics check. The later weeks are still briefs.
+- `tests/` — model cross-checks and sim tests. CI runs them (`.github/workflows/sim.yml`).
+
+Checkpoints and recorded episodes stay on the training machine. The SO-ARM100 URDF and meshes come from [TheRobotStudio/SO-ARM100](https://github.com/TheRobotStudio/SO-ARM100), cloned beside this repo, and are not vendored here.
+
+## Running the sim and the evals
 
 ```bash
-git clone https://github.com/TheRobotStudio/SO-ARM100.git
-export SO101_URDF="$PWD/SO-ARM100/Simulation/SO101/so101_new_calib_camera.urdf"
+bash scripts/setup_sim.sh
 ```
 
-## Setup
+That clones SO-ARM100, builds `.venv`, and runs `pytest`. It prints the `SO101_URDF` export. Use `so101_new_calib_camera.urdf`: joint zero is mid-range, and the model includes the Hex-Nut wrist camera.
+
+Scripted expert on the frozen sim set (no policy server; the file is the v3 place world):
 
 ```bash
-bash scripts/setup_sim.sh   # clones SO-ARM100 beside talos, builds .venv (Python 3.12), runs sim smoke tests
-pytest -q                   # MuJoCo vs Pinocchio cross-check, bare arm + wrist-camera arm
+python -m sim.eval_policy expert --v2 --layouts docs/test_set/sim_eval_v5.json
 ```
 
-Software, testing strategy, model gotchas, printing and parts: [docs/setup.md](docs/setup.md). Parts research brief for Cowork: [docs/cowork_hardware_brief.md](docs/cowork_hardware_brief.md). Portfolio project (latency-robust VLA control): [docs/latency_robust_control.md](docs/latency_robust_control.md).
+A trained checkpoint is served from Modal or RunPod. Weights are outside this repo. Point the eval at the printed `wss://` URL:
 
-## Weeks
+```bash
+python -m sim.eval_policy "$POLICY_URL" --v2 \
+  --layouts docs/test_set/sim_eval_v5.json --execute 5 \
+  --out docs/results/my_run.json
+```
 
-- [Week 01 — Kinematics & Frames](weeks/01_kinematics/) (due Sun Sep 27 PT)
-- [Week 02 — Dynamics & Gravity](weeks/02_dynamics/) (due Sun Oct 4 PT)
-- [Week 03 — Null-Space](weeks/03_null_space/) (due Sun Oct 11 PT)
-- [Week 04 — OSIC](weeks/04_osic/) (due Sun Oct 18 PT)
-- [Week 05 — CBF QP](weeks/05_cbf_qp/) (code Oct 19–22, due Sun Nov 8 PT)
-- [Week 06 — Travel Study](weeks/06_travel_study/) (Oct 23–Nov 8 PT, study only, due Sun Nov 8 PT)
-- [Week 07 — Travel Study](weeks/07_travel_study/) (Oct 23–Nov 8 PT, study only, due Sun Nov 8 PT)
-- [Week 08 — Momentum Observer](weeks/08_momentum_observer/) (due Sun Nov 15 PT)
-- [Week 09 — Telemetry Sentinel](weeks/09_telemetry_sentinel/) (due Sun Nov 22 PT)
-- [Week 10 — Hardware Bring-Up](weeks/10_hardware_bringup/) (due Sun Nov 29 PT)
-- [Week 11 — Visual Servoing](weeks/11_visual_servoing/) (due Sun Dec 6 PT)
-- [Week 12 — Voice + Safety](weeks/12_voice_safety/) (due Sun Dec 13 PT)
-- [Week 13 — Contact Task](weeks/13_contact_task/) (due Sun Dec 20 PT)
-- [Week 14 — Portfolio](weeks/14_portfolio/) (due Sun Dec 20 PT, with Week 13)
-- [Week 15 — Interview Prep](weeks/15_interview_prep/) (due Sun Jan 10 PT, laptop only)
+`--start-pose docs/test_set/real_starts_20261117.json` uses the 17 November wrist poses. `--start-pose wide:7` draws the wide-start distribution from the v5_wide comparison. The 100-layout learning curves ran in-container via `cloud/train_modal.py` (`sim_eval`), which keeps rendering next to the policy. Training steps are in `cloud/runpod/README.md`. Hardware, cameras, and model gotchas are in `docs/setup.md`.
 
-## Standup
+## Status
 
-Due Sunday, end of day PT.
+In progress through 10 January 2027. The tables above are the results so far. Still open: a full 20-layout real run from the rest pose with the blocks on the layout marks, and any real-arm measurement of v5_wide. The latency executor in `sim/chunk_executor.py` is implemented and unit-tested. The success-versus-latency sweep against these policies is still open.
 
-1. What shipped (code / sim / hardware)?
-2. Where did telemetry or sim diverge from math?
-3. Blocker for next milestone?
+## License
 
-Private homework, theory writeups, and grades live in Notion: [π Controls Practicum (Talos)](https://app.notion.com/p/3e45fa76266c81838bffdfb3098023b3).
+MIT. See [LICENSE](LICENSE).

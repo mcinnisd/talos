@@ -2,8 +2,8 @@
 
 Papers that came up while building. Each entry says what we saw in our own
 runs that makes it worth reading. The course reading track (π₀, π₀.₅, ACT,
-OpenVLA, Diffusion Policy, Octo, …) lives in Notion under Readings; this list
-is the repo-side companion. Titles and authors are from memory; check them
+OpenVLA, Diffusion Policy, Octo, …) is kept with the course notes, outside this
+repo. This list is the repo-side companion. Titles and authors are from memory; check them
 before citing.
 
 ## Executing action chunks

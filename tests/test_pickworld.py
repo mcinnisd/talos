@@ -139,3 +139,141 @@ def test_voice_demo_resolves_commands(world):
     target, reply = _resolve(world, scene, "pick up the orange cube")
     assert target is None and reply.startswith("I don't see an orange one")
     assert _resolve(world, scene, "hmm")[0] is None
+
+
+@pytest.fixture(scope="module")
+def place_world():
+    try:
+        so101.model_dir()
+    except FileNotFoundError as exc:
+        pytest.skip(str(exc))
+    return PickWorld("v3", "place")
+
+
+def test_v3_place_layout_keeps_objects_out_of_the_bowl_and_in_view(place_world):
+    from sim.pickworld import BOWL
+
+    fitted = 0
+    for i in range(30):
+        try:
+            ep = place_world.reset(np.random.default_rng([21, i]))
+        except RuntimeError:  # a few % of draws can't fit everything in view and clear of the arm; callers skip
+            continue
+        fitted += 1
+        assert ep.task == "place" and ("bowl" in ep.prompt or "dish" in ep.prompt)
+        for o in ep.objects:
+            xy = place_world.object_pose(o)[0][:2]
+            assert np.linalg.norm(xy - ep.bowl_xy) > BOWL["outer_radius"]
+            # every part in the (jittered) view; spawned 4 % inside, settling may drift a few mm
+            assert place_world.footprint_in_view(xy, np.linalg.norm(o.half[:2]), 2 * o.half_height, margin=0.0)
+        assert place_world.footprint_in_view(ep.bowl_xy, BOWL["outer_radius"], BOWL["height"], margin=0.0)
+        assert not place_world.in_bowl(ep)
+    assert fitted >= 27
+
+
+def test_place_expert_puts_target_in_bowl(place_world):
+    from sim.expert2 import PlaceExpert
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (10 * m.opt.timestep)))
+    ok = 0
+    for i in range(6):
+        rng = np.random.default_rng([3, i])
+        ep = w.reset(rng)
+        try:
+            for _, _, executed in PlaceExpert(w, rng, noise=0.02, offset=0.02).run(ep, fps=10):
+                d.ctrl[:6] = executed
+                for _ in range(substeps):
+                    mujoco.mj_step(m, d)
+        except RuntimeError:
+            continue
+        for _ in range(substeps * 10):
+            mujoco.mj_step(m, d)
+        ok += w.success(ep)
+    assert ok >= 4  # the expert places ~85 % of layouts (34/40 on seeds [3, 0..39])
+
+
+def test_place_expert_retry_misses_then_places(place_world):
+    from sim.expert2 import PlaceExpert
+    from sim.pickworld import RECORD_STREAM
+    from sim.record import FPS
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    for i in range(10):
+        rng = np.random.default_rng([RECORD_STREAM, 5, 0, i])
+        try:
+            ep = w.reset(rng)
+        except RuntimeError:
+            continue
+        ex = PlaceExpert(w, rng, pace=0.25, retry=True)
+        z0, phases = w.object_pose(ep.target)[0][2], []
+        for phase, _, executed in ex.run(ep, FPS):
+            if phase == "reopen" and phases[-1] == "close_miss":  # the first close grabbed nothing
+                assert w.object_pose(ep.target)[0][2] < z0 + 0.002
+            phases.append(phase)
+            d.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+        if ex.retried:
+            assert "close_miss" in phases and phases.index("close_miss") < phases.index("close")
+            for _ in range(substeps * 10):
+                mujoco.mj_step(m, d)
+            assert w.success(ep)
+            return
+    raise AssertionError("no retry episode in 10 layouts")
+
+
+def test_place_expert_recovery_starts_off_target_and_places(place_world):
+    """v5 recovery episodes begin like the real ones: arm near the block, 2-6 cm off, jaws open."""
+    from sim.expert2 import PlaceExpert
+    from sim.pickworld import RECORD_STREAM
+    from sim.record import FPS
+
+    w = place_world
+    m, d = w.model, w.data
+    substeps = int(round(1 / (FPS * m.opt.timestep)))
+    for i in range(10):
+        rng = np.random.default_rng([RECORD_STREAM, 6, 0, i])
+        try:
+            ep = w.reset(rng)
+        except RuntimeError:
+            continue
+        ex = PlaceExpert(w, rng, pace=0.25, recover=True)
+        first = True
+        for phase, _, executed in ex.run(ep, FPS):
+            if first and ex.recovery_started:
+                site = d.site_xpos[m.site("gripperframe").id]
+                assert np.linalg.norm(site[:2] - w.object_pose(ep.target)[0][:2]) < 0.10
+                assert phase == "idle"
+            first = False
+            d.ctrl[:6] = executed
+            for _ in range(substeps):
+                mujoco.mj_step(m, d)
+        if ex.recovery_started:
+            for _ in range(substeps * 10):
+                mujoco.mj_step(m, d)
+            assert w.success(ep)
+            return
+    raise AssertionError("no recovery start in 10 layouts")
+
+
+def test_wide_start_noise_draws_rolled_wrist_starts(place_world):
+    """start_noise="wide" (sim/record.py --start-noise wide) covers the 2026-11-17 rolled-wrist starts; the default
+    stays at V5_REST +- V5_REST_NOISE, so v5 recordings and the frozen eval set are unchanged."""
+    from sim.pickworld import V5_REST, V5_REST_NOISE, WIDE_START_DEG
+
+    rng = np.random.default_rng(0)
+    rest = np.array([place_world._start_pose(rng, 0.15) for _ in range(200)])
+    assert np.all(np.abs(rest[:, :5] - V5_REST[:5]) <= V5_REST_NOISE + 1e-9)
+    place_world.start_noise = "wide"
+    try:
+        wide = np.degrees([place_world._start_pose(rng, 0.15) for _ in range(500)])
+    finally:
+        place_world.start_noise = "rest"
+    lo, hi = WIDE_START_DEG["roll_abs"]
+    assert lo <= wide[:, 4].min() < -100 and 0 < wide[:, 4].max() <= hi
+    assert np.all(wide[:, 5] == np.degrees(V5_REST[5]))  # jaws as at rest
+    assert np.abs(wide[:, 0] - np.degrees(V5_REST[0])).max() > 10  # pan well beyond the rest noise

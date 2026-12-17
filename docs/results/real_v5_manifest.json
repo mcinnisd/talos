@@ -1,0 +1,199 @@
+{
+ "note": "v5 real teleop data for the SIM+REAL and REAL fine-tunes. Pi paths ~/datasets/<name> (LeRobot v3.0, H.264, 30 fps; lamp1-daylight1 encoded veryfast, daylight2/evening1 ultrafast). Use only episodes in 'use'. A recovery card counts only where recovery_done is true; recovery cards recorded from rest are normal episodes.",
+ "reviewed": "2026-10-19",
+ "sessions": {
+  "real_v5_lamp1": {
+   "lighting": "lamp (spot A)",
+   "episodes": 20,
+   "use": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "exclude": {},
+   "recovery_done": [
+    0,
+    13
+   ],
+   "loop_hz": [
+    27.2,
+    29.1
+   ]
+  },
+  "real_v5_lamp2": {
+   "lighting": "lamp (moved; logged as 'lamp')",
+   "episodes": 20,
+   "use": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "exclude": {},
+   "recovery_done": [
+    5,
+    8,
+    14
+   ],
+   "loop_hz": [
+    26.9,
+    29.0
+   ]
+  },
+  "real_v5_daylight1": {
+   "lighting": "morning daylight",
+   "episodes": 20,
+   "use": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "exclude": {},
+   "recovery_done": [
+    17
+   ],
+   "loop_hz": [
+    28.5,
+    29.1
+   ]
+  },
+  "real_v5_daylight2": {
+   "lighting": "afternoon daylight",
+   "episodes": 20,
+   "use": [
+    0,
+    1,
+    2,
+    3,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19
+   ],
+   "exclude": {
+    "4": "reset recorded by mistake: starts with the block already in the bowl, arm returns to rest, hand rearranges the scene (reviewed 2026-10-19)"
+   },
+   "recovery_done": [
+    3,
+    5,
+    9,
+    10,
+    11,
+    16,
+    19
+   ],
+   "loop_hz": [
+    29.5,
+    29.8
+   ]
+  },
+  "real_v5_evening1": {
+   "lighting": "evening / sunset",
+   "episodes": 22,
+   "use": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21
+   ],
+   "exclude": {
+    "0": "accidental 0.5 s recording (14 frames) (reviewed 2026-10-19)"
+   },
+   "recovery_done": [
+    3,
+    6,
+    7,
+    14,
+    16,
+    19,
+    21
+   ],
+   "loop_hz": [
+    27.2,
+    29.8
+   ]
+  }
+ },
+ "totals": {
+  "usable_episodes": 100,
+  "recovery_episodes": 20
+ }
+}

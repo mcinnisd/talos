@@ -13,7 +13,7 @@ telemetry sentinel, hardware bring-up) with one measurable claim.
 
 The current loop (`sim/eval_policy.py --mode sync`) freezes the simulator while
 the policy answers. Hardware can't do that. Measured Mac → Modal L4 round trip
-is median 439 ms, p90 554 ms (TASKS.md, 2026-09-27): four to five policy steps
+is median 439 ms, p90 554 ms (measured 2026-09-27): four to five policy steps
 of motion. A reply computed from an observation at `t_obs` lands at
 `t_obs + d`, when the arm is already somewhere else, so:
 
@@ -139,13 +139,13 @@ claim to earn: blend/ensemble stay within a few points of sync out to ~0.5 s
 while naive collapses. Second plot: jerk vs latency.
 
 Report n and the binomial interval; at n = 30 a difference under ~18 points is
-noise (TASKS.md). Use n = 100 for the final numbers.
+noise. Use n = 100 for the final numbers.
 
 ## Recovery layer (next, Weeks 8–9)
 
 1. **Grasp monitor.** Sim: gripper actuator force and (command − angle) gap
    at stall. Hardware: STS3215 present load / current registers (still
-   unverified, TASKS.md "Open"), or the Week 8 momentum-observer residual.
+   unverified on this arm), or the Week 8 momentum-observer residual.
    States: open, closing, holding, empty-closed, slipped.
 2. **Reactions.** empty-closed after a close → open, back off, re-query the
    policy with the same prompt; slipped while lifting → stop, re-query;

@@ -6,6 +6,8 @@ scipy
 # Do not install the PyPI project named `pinocchio` (unrelated nose plugin).
 pin>=3.0
 pytest
+# scripts/calibrate_cameras.py and its tests; OpenCV 5 changed the hand-eye solver results
+opencv-python-headless>=4.8,<5
 # Policy client for the openpi websocket server (sim/policy_client.py)
 msgpack
 websockets

@@ -84,6 +84,6 @@ Decisions to make before ordering:
 
 - **Follower + leader.** The leader is for teleop and demonstration data, which the π₀ fine-tune on the real arm needs, so get both (~$230 in parts, before printing). Controls weeks alone would need just the follower (~$122).
 - **7.4 V or 12 V follower motors?** 12 V has about twice the torque. That helps the week 13 contact task. It needs a 12 V 5 A+ supply instead of 5 V. The leader is always 7.4 V.
-- **Kit vs DIY.** Hardware bring-up is week 10 (due Nov 30). Order by late October for shipping slack, since you travel Oct 23 – Nov 8.
+- **Kit vs DIY.** Hardware bring-up is week 10 (due Nov 30). Order by late October so parts arrive with slack before that date.
 
-Current prices, stock and lead times move weekly. `docs/cowork_hardware_brief.md` is a research brief to hand to Cowork.
+Current prices, stock and lead times move weekly. Confirm them at the vendor links above before ordering.
