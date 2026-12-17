@@ -7,7 +7,8 @@ decisions 2026-10-13). Each pod: 1× L40S 48 GB, RunPod PyTorch template, 150 GB
 1. A RunPod account with about $35 of credit (three runs at ~$9 each, plus setup and storage).
 2. Settings → SSH Public Keys: add the SSH public key you will use to log in.
 3. Settings → API Keys: create a key and export it as `RUNPOD_API_KEY`. `cloud/runpod/finish.sh` uses it to
-   stop the pod when training ends. Do not commit the key.
+   stop the pod when the `train` tmux session ends, or when `/workspace/logs/train_<model>.log` has been
+   silent for 40 minutes. Do not commit the key.
 
 ## Data, prepared on the Mac
 - SIM: `sim_runs/v5_place` (950) + `sim_runs/v5_place_val` (50), from `sim/record.py` (seed 5, 2026-10-19).
